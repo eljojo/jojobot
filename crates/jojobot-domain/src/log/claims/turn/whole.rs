@@ -11,7 +11,7 @@ use crate::log::claims::Room;
 use crate::log::claims::entity_write::app_owned;
 use crate::log::mail::Post;
 use crate::memory::kinds::{self, Say};
-use crate::memory::{EntityKind, Shown, Writer, capacity, document, review, seats};
+use crate::memory::{EntityKind, Shown, Writer, capacity, review};
 use crate::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
 #[cfg(test)]
@@ -159,20 +159,6 @@ impl Turn<'_> {
             .into());
         }
         let is = |thing: &EntityId, kind| thing.kind() == Some(kind);
-        let placed_in_it = |claim: &RecordId| {
-            let written = was.streams_written_by(claim);
-            written.iter().any(|(_, key)| key.0 == document::ORDER)
-        };
-        if retyped
-            && is(from, EntityKind::DOCUMENT)
-            && was.live_claims(object).iter().any(placed_in_it)
-        {
-            let say = format!(
-                "'{from}' holds sections, and only a document keeps them together. Carry over by \
-                 hand what is wanted (read_document, then capture), then archive '{from}'"
-            );
-            return refuse("DocumentKeepsItsKind", from, say);
-        }
         let ended = left || after.archived != before.archived;
         if let Some(app) = before.bound_to.as_ref().filter(|_| ended)
             && self.by != Actor::App(app.clone())
@@ -203,21 +189,26 @@ impl Turn<'_> {
             return Ok(());
         }
         let holds = now.fields_served(into, &declared);
-        let mut held = was.fields_served(into, &declared);
-        if !act.folded {
-            // All that it holds is new to its kind, but work and a project are finished by one
-            // rule: what was finished as the one stays finished as the other.
-            let columns = |kind: EntityKind| memory::kinds::holds_columns(kind.as_token());
-            let one_rule = [from, to]
-                .iter()
-                .all(|side| side.kind().is_some_and(columns));
-            held.retain(|key, _| one_rule && key == memory::kinds::STATUS);
-        }
+        let mut held = match act.folded {
+            true => was.fields_served(into, &declared),
+            // All that it holds is new to its kind.
+            false => BTreeMap::new(),
+        };
         if !is(from, EntityKind::ROLE) {
             // A lease is claimed: what was no role gives a role none, and ends none.
             let lease = [ROLE_HOLDER, ROLE_CLAIMED_AT].map(String::from);
             let moved = lease.iter().filter(|key| holds.get(*key) != held.get(*key));
             laid::told(memory::refuses_role_fields(to, moved))?;
+        }
+        if !act.folded {
+            // What does not fit the new kind comes along and is mended after. Only a finish is
+            // asked about, and work and a project are finished by one rule: what was finished as
+            // the one stays finished as the other.
+            let finishes = |side: &EntityId| memory::kinds::holds_columns(side.kind_token());
+            held = holds.clone();
+            if finishes(to) && !finishes(from) {
+                held.remove(memory::kinds::STATUS);
+            }
         }
         let sent = kind::Sent {
             said: &holds,
@@ -319,11 +310,13 @@ impl Turn<'_> {
         Some(refused.showing("who_may", Shown::Words(allowed)).into())
     }
 
-    /// **The three limits, of the thing as it stands now.** One that is over is refused when
+    /// **The two limits, of the thing as it stands now.** One that is over is refused when
     /// something counts in it that did not count before, so a thing that was over is not stuck. A
     /// thought that counts for the first time meets the length its thing allows.
     fn overfills(&self, act: &Act<'_>, runs: &RunBots) -> Option<MemoryError> {
-        let (was, now, to) = (&self.before.claims, &self.now, &act.to);
+        let (was, now, from, to) = (&self.before.claims, &self.now, &act.from, &act.to);
+        // A merge is held to the numbers for thoughts that the one that stays had, and has now.
+        let numbers = [now, if act.folded { was } else { now }];
         // In a merge, a thought of the bot that is folded was another bot's and takes no seat.
         let (_, thoughts_stood) = was.thoughts(act.into, runs, None);
         let (_, mut thoughts) = now.thoughts(act.into, runs, None);
@@ -335,7 +328,8 @@ impl Turn<'_> {
             let Some(held) = was.record(id) else {
                 continue;
             };
-            if let Some((len, cap)) = now.over_its_cap(act.into, &held.claim) {
+            let too_long = |state: &&State| state.over_its_cap(act.into, &held.claim);
+            if let Some((len, cap)) = numbers.iter().find_map(too_long) {
                 let thought = format!("{}#{}", act.from, held.claim.label);
                 let say = format!(
                     "'{to}' would hold the thought {thought}, {len} characters long and over its \
@@ -353,15 +347,32 @@ impl Turn<'_> {
         // becomes a thread is bound anew, with all that it holds.
         let bound = act.folded || was.claim_room(act.into).is_some();
         let claims_stood = bound.then(|| was.live_claims(act.into));
-        let rules_stood = was.star_room(act.into).map(|room| room.live);
-        let thought_room = now.thought_room(act.into, runs, None).map(|room| Room {
+        let thought_room = numbers
+            .iter()
+            .filter_map(|state| state.thought_room(act.into, runs, None))
+            .min_by_key(|room| room.limit);
+        let thought_room = thought_room.map(|room| Room {
             live: thoughts,
             ..room
         });
+        // The last write of the two numbers wins, and either may be the last. The lower one holds,
+        // or the thing that stays could be over its number and take no write.
+        let own = |thing| was.limit(thing, capacity::RECORD_CAPACITY, 1);
+        let mut claim_room = now.claim_room(act.into);
+        if act.folded {
+            let stays = was.claim_room(act.into);
+            let brought = own(act.object).filter(|own| stays.iter().all(|room| own < &room.limit));
+            let limit = brought.or(stays.as_ref().map(|room| room.limit));
+            claim_room = limit.map(|limit| Room {
+                limit,
+                set: brought.is_some() || stays.is_some_and(|room| room.set),
+                live: now.live_claims(act.into),
+                quiet: Vec::new(),
+            });
+        }
         let rooms = [
             (thought_room, Some(thoughts_stood)),
-            (now.claim_room(act.into), claims_stood),
-            (now.star_room(act.into), rules_stood),
+            (claim_room, claims_stood),
         ];
         for (which, (room, stood)) in rooms.into_iter().enumerate() {
             let Some(room) = room.filter(Room::over) else {
@@ -377,9 +388,17 @@ impl Turn<'_> {
             let (limit, over) = (room.limit, room.live.len() - room.limit);
             return Some(match which {
                 0 => {
+                    let raised = match act.folded && limit > 0 {
+                        true => format!(
+                            " Or ask a bot that may write {} to raise it first, where '{from}' or \
+                             '{to}' holds {limit}.",
+                            memory::THOUGHT_CAPACITY
+                        ),
+                        false => String::new(),
+                    };
                     let say = format!(
                         "'{to}'s room holds {} of {limit}, and this change brings {} more \
-                         thoughts. {}",
+                         thoughts. {}{raised}",
                         held.len(),
                         new.len(),
                         memory::make_room(to, limit, over)
@@ -393,7 +412,7 @@ impl Turn<'_> {
                         _ => refused.showing("archive_needed", Shown::Count(over)).into(),
                     }
                 }
-                1 => {
+                _ => {
                     // A retype brings nothing: all that it holds counts from now on.
                     let (held, more) = match act.folded {
                         true => (&held, new.len()),
@@ -402,7 +421,6 @@ impl Turn<'_> {
                     let held = was.all_shown(held);
                     capacity::past_its_ceiling(to, &room, held, more, act.folded).into()
                 }
-                _ => seats::seats_are_full(to, limit, was.all_shown(&room.live), over).into(),
             });
         }
         None

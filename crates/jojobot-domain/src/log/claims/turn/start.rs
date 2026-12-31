@@ -163,6 +163,11 @@ impl Turn<'_> {
         self.hear(&start)?;
         let board = self.runs.board(&self.now, &owner, self.at, start.day);
         if start.compacted && start.carried.is_none() {
+            let bot = self.now.fields_of(&start.bot)?;
+            let (sent, by_word) = (start.agent.as_deref(), start.word.is_some());
+            if claim_lacks_required_agent(Some(&bot), sent, None, by_word) {
+                return Err(Refused::NeedsAgent(start.bot.slug().to_string()));
+            }
             return self.reported(&owner, board);
         }
         let reopening = matches!(start.ask, Ask::Reopen(_));

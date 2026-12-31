@@ -305,36 +305,6 @@ async fn a_list_moved_away_and_back_leaves_done_work_with_an_open_entry() {
 }
 
 #[tokio::test]
-async fn a_merge_does_not_put_more_starred_rules_on_a_bot_than_its_seats() {
-    let (story, otto) = Story::begin_with_session("bot:otto").await;
-    otto.add("bot:gamma", "Gamma").await;
-    otto.add("bot:theta", "Theta").await;
-    let assistant = story.as_bot("bot:assistant").await;
-    assistant
-        .call("capture", setting("bot:theta", "rule_seats", "1"))
-        .await;
-    assistant
-        .call("capture", starred("bot:gamma", "rule of gamma"))
-        .await;
-    assistant
-        .call("capture", starred("bot:theta", "rule of theta"))
-        .await;
-
-    let mut log = Vec::new();
-    step(
-        &assistant,
-        &mut log,
-        "merge_entities",
-        json!({"duplicate": "bot:gamma", "survivor": "bot:theta"}),
-    )
-    .await;
-
-    let survivor = read(&assistant, "bot:theta").await;
-    let seated = facts_that(&survivor, |fact| fact["fields"]["starred"] == "true");
-    assert_eq!(seated, 1, "{log:#?}\n{survivor}");
-}
-
-#[tokio::test]
 async fn a_retype_does_not_put_more_starred_rules_on_a_bot_than_its_seats() {
     let (story, otto) = Story::begin_with_session("bot:otto").await;
     otto.add("bot:gamma", "Gamma").await;
@@ -428,72 +398,6 @@ async fn a_retype_does_not_put_more_thoughts_on_a_thread_than_it_holds() {
             .is_some_and(|it| it.ends_with("thought"))
     });
     assert_eq!(thoughts, 1, "{log:#?}\n{thread}");
-}
-
-/// A document of one section, and the address of that section.
-async fn a_document(who: &Session) -> String {
-    who.add("document:gamma", "Gamma manual").await;
-    who.call(
-        "put_document",
-        json!({"document": "document:gamma", "markdown": "# Manual\n\nalpha\n"}),
-    )
-    .await;
-    let whole = who
-        .call("read_document", json!({"document": "document:gamma"}))
-        .await
-        .json();
-    let section = whole["addresses"][0].as_str();
-    section.expect("the document has a section").to_string()
-}
-
-#[tokio::test]
-async fn a_retype_does_not_merge_a_document_into_a_thing_of_another_kind() {
-    let (_story, otto) = Story::begin_with_session("bot:otto").await;
-    a_document(&otto).await;
-    otto.add("thing:theta", "Theta").await;
-    let into_theta = |from: &str| json!({"duplicate": from, "survivor": "thing:theta"});
-    otto.refused("merge_entities", into_theta("document:gamma"))
-        .await;
-
-    let mut log = Vec::new();
-    step(
-        &otto,
-        &mut log,
-        "rename_entity",
-        rename("document:gamma", "topic:gamma"),
-    )
-    .await;
-    let merged = step(&otto, &mut log, "merge_entities", into_theta("topic:gamma")).await;
-
-    assert!(!merged, "{log:#?}");
-}
-
-#[tokio::test]
-async fn a_retype_does_not_let_a_caller_write_the_edges_of_a_section() {
-    let (_story, otto) = Story::begin_with_session("bot:otto").await;
-    let section = a_document(&otto).await;
-    let id = section.split_once('#').expect("an address").1;
-    let edges = |home: &str| json!({"address": format!("{home}#{id}"), "fields": {"edges": "x"}});
-    otto.refused("update_fact", edges("document:gamma")).await;
-
-    let mut log = Vec::new();
-    step(
-        &otto,
-        &mut log,
-        "rename_entity",
-        rename("document:gamma", "topic:gamma"),
-    )
-    .await;
-    let written = step(&otto, &mut log, "update_fact", edges("topic:gamma")).await;
-    step(
-        &otto,
-        &mut log,
-        "rename_entity",
-        rename("topic:gamma", "document:gamma"),
-    )
-    .await;
-
-    assert!(!written, "{log:#?}");
 }
 
 /// A lease short enough to wait out, so that a run is quiet enough to be picked

@@ -558,6 +558,36 @@ mod tests {
     use crate::memory::testing::*;
     use crate::session::probes::{all_runs, runs_of};
     use crate::session::testing::*;
+
+    /// **A run that stated its day is over by that day alone**, however long the server's clock has
+    /// run on.
+    #[tokio::test]
+    async fn a_run_that_stated_its_day_still_writes_after_quiet_days_of_the_server() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let boot = json!({"bot": "gamma", "today": "2026-12-01"});
+        let boot = json_of(&jojobot.call("start_here", boot).await.expect("a boot"));
+        let sid = boot["session"]["sid"].as_str().expect("a key").to_string();
+        let say = async |jojobot: &Jojobot, words: &str| {
+            let said = json!({"subject": "bot:gamma", "content": words, "sid": sid});
+            json_of(&jojobot.call("capture", said).await.expect("an answer"))
+        };
+        assert_eq!(say(&jojobot, "one").await["success"], true);
+        let later = jiff::Timestamp::now()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date();
+        let later = later.checked_add(jiff::Span::new().days(4)).expect("a day");
+        let jojobot = jojobot.on_clock(jojobot_domain::clock::Clock::stating(later));
+        let said = say(&jojobot, "two").await;
+        assert_eq!(said["success"], true, "{said}");
+        for (verb, args) in [
+            ("journal", json!({"entry": "three", "sid": sid})),
+            ("wrap_session", json!({"story": "all of it", "sid": sid})),
+        ] {
+            let said = json_of(&jojobot.call(verb, args).await.expect("an answer"));
+            assert_ne!(said["status"], "blocked", "{verb}: {said}");
+        }
+    }
     use serde_json::json;
 
     /// **Wired to the mechanism, not merely beside it** (decision log 261,

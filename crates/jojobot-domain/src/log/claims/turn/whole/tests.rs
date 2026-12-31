@@ -5,9 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::actor::Actor;
 use crate::log::Event;
-use crate::log::claims::tests::{
-    Thing, apply, archived, body, claim, created, day, object, state_of,
-};
+use crate::log::claims::tests::{Thing, apply, body, claim, created, day, object, state_of};
 use crate::log::claims::turn::Turn;
 use crate::log::claims::{ClaimEvent, MergeRequest, ObjectBody, RenameRequest, State, tried};
 use crate::memory::kinds::bot_request::TARGET_BOT;
@@ -15,7 +13,6 @@ use crate::memory::{
     ASSISTANT, EntityId, INSTANCE_RECORD, MemoryError, OPERATOR, REPORTS_TO, THOUGHT_CAPACITY,
     document, kinds::STATUS, marked_stored_handle, readiness::DEPENDS_ON, review,
 };
-use crate::testing::SaysNo;
 
 const EVERYBODY: [&str; 5] = ["bot:alpha", "bot:beta", "bot:gamma", "bot:delta", ASSISTANT];
 
@@ -185,7 +182,6 @@ thread:gamma retype: alpha beta | RetypeCarriesGuardedKeys
 thread:gamma merge: alpha beta | MergeCarriesGuardedKeys
 bot-request:gamma retype: nobody | RetypeCarriesGuardedKeys
 bot-request:gamma merge: nobody | MergeCarriesGuardedKeys
-document:gamma retype: nobody | DocumentKeepsItsKind
 topic:instance rename: nobody | SettingsRecordStays
 topic:instance retype: nobody | SettingsRecordStays
 topic:instance move: nobody | SettingsRecordStays
@@ -236,14 +232,4 @@ fn a_finished_thing_is_asked_about_its_needs_only_when_nothing_asked_before() {
     let refused = retyped("thing:alpha", &sets, &[], "work:alpha");
     let unmet = matches!(refused, Err(MemoryError::UnmetNeeds { .. }));
     assert!(unmet, "{refused:?}");
-}
-
-/// **A document keeps its kind while a section stands**, and may change it once none does.
-#[test]
-fn a_document_whose_sections_are_all_archived_may_change_its_kind() {
-    let (sets, thing) = ([(document::ORDER, "a")], "document:alpha");
-    let refused = retyped(thing, &sets, &[], "topic:alpha");
-    assert!(refused.says_no("DocumentKeepsItsKind", &[]), "{refused:?}");
-    let gone = archived("document:alpha#f1", "f1", thing);
-    retyped(thing, &sets, &[gone], "topic:alpha").expect("no section stands");
 }

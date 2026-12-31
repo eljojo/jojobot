@@ -183,6 +183,26 @@ async fn a_person_with_only_an_unreadable_row_is_not_merged_into_a_bot() {
     );
 }
 
+/// An older build let a bot with mail become a thing. Who wrote a letter still reads it, and no
+/// other bot does.
+#[tokio::test]
+async fn the_mail_of_a_bot_that_became_a_thing_is_told_to_its_sender_alone() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("bot:kappa", "Kappa").await;
+    let letter = s.post("bot:kappa", "the figure", FIGURE).await;
+    story
+        .rename_past_the_guard("bot:kappa", "thing:lambda")
+        .await;
+
+    let read = json!({"message_id": letter});
+    s.call("read_message", read.clone()).await.says(FIGURE);
+    let marge = story.as_bot("bot:marge").await;
+    let said = marge.refused("read_message", read).await.json();
+    assert_eq!(said["refusal_code"], "NotYours", "{said}");
+    assert!(!said.to_string().contains(FIGURE), "{said}");
+}
+
 /// An older build let a bot with mail become a thing, and the thing keeps that mail.
 #[tokio::test]
 async fn a_thing_that_keeps_the_mail_of_a_bot_is_not_renamed_into_a_person() {

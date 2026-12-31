@@ -84,7 +84,7 @@ pub struct PutDocumentArgs {
     #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
-    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " For a put of markdown, whose sections commit together; restore_to takes none because restoring twice writes nothing the second time."))]
+    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " A restore_to sent again under one request_id returns the first receipt and restores nothing: to restore again, send a new request_id."))]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

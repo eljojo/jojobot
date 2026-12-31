@@ -612,8 +612,6 @@ impl Jojobot {
         let by = Actor::Bot(call.caller.bot.clone());
         let run = Some(call.caller.sid.as_str().to_string());
         let job = self.capture_job(&by);
-        // **Not armed**, so a restore takes no request id: sent twice it writes
-        // nothing the second time.
         let restored = claims::job::within(
             job,
             Box::pin(

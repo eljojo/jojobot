@@ -27,7 +27,6 @@ pub const DECLINED_CODES: &[(&str, FixBy)] = &[
     ("ClaimTooLarge", Change),
     ("Closed", Change),
     ("Declared", Change),
-    ("DocumentKeepsItsKind", Change),
     ("DocumentMergedWithAThing", Change),
     ("FormerNameOfABot", Change),
     ("HandleDeclined", Change),

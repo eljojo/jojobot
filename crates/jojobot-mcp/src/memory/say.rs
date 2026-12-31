@@ -114,13 +114,13 @@ impl Item {
             })
         };
         let tick = |tick: TickArg| {
-            // A tick draws no edge, and half an edge is still refused rather than dropped.
-            edge_of(args.shape.as_deref(), args.object.as_deref())?;
-            let (content, tick) = (args.content.clone(), Some(tick));
+            // The words of a tick in a batch are the call's, or its act.
+            let words = args.content.trim().is_empty();
             Ok::<_, Halt>(Item {
-                content,
-                tick,
-                ..Default::default()
+                content: if words { &tick.act } else { &args.content }.clone(),
+                details: args.details.clone(),
+                edge: edge_of(args.shape.as_deref(), args.object.as_deref())?,
+                tick: Some(tick),
             })
         };
         let entries = entries.into_iter().flatten().map(entry);
@@ -236,6 +236,8 @@ impl Jojobot {
                  testimony at the moment of the act, and a drop cannot land without one",
             ));
         }
+        // The reserve is for one claim, so a batch does not spend it.
+        new.borrow &= items.len() == 1;
         let ticking = items[0].tick.is_some();
         if let Some(why) = off_a_list(&subject, form, ticking, asked.after.as_deref()) {
             return Err(bad(why));
@@ -338,8 +340,6 @@ impl Jojobot {
             let (entry, act) = ticked(&turn.now, subject, &tick)?;
             body.insert("ticked".into(), json!({"entry": tick.entry, "act": act}));
             links = entry.edge.as_ref().map(|edge| edge.object.clone());
-            let words = fact.content.take().filter(|words| !words.trim().is_empty());
-            fact.content = words.or(Some(tick.act));
             let run = turn
                 .run
                 .as_ref()

@@ -157,3 +157,31 @@ async fn a_bot_marked_as_needing_an_agent_is_refused_a_plain_boot_that_names_non
     let named = named.json();
     assert!(named["session"]["sid"].is_string(), "{named}");
 }
+
+/// **A caller that lost its key names its agent too.** Refused, it is told no run and no key; with
+/// the agent it reports the compaction, and still gets no key back.
+#[tokio::test]
+async fn a_compaction_reported_without_a_key_names_the_agent_too() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    let marge = story.as_bot("bot:marge").await;
+    marge.journal("plans the dinners").await;
+    s.call("capture", marking("bot:marge", "true")).await;
+
+    let lost = json!({"bot": "marge", "compacted": true});
+    let before = story.log_events().await;
+    let (refused, _) = story.call("start_here", lost.clone()).await;
+    refused.says("PASEO_AGENT_ID");
+    let refused = refused.json().to_string();
+    for told in [marge.run(), marge.sid()] {
+        assert!(!refused.contains(told), "{refused}");
+    }
+    assert_eq!(story.log_events().await, before);
+
+    let mut named = lost;
+    named["agent"] = json!("agent-marge-1");
+    let (reported, _) = story.call("start_here", named).await;
+    let reported = reported.json();
+    assert_eq!(reported["session"]["run"], marge.run(), "{reported}");
+    assert!(reported["session"]["sid"].is_null(), "{reported}");
+}

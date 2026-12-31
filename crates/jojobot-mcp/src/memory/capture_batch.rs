@@ -334,6 +334,38 @@ mod tests {
     /// **Each tick of a batch is judged against the list the ticks before it
     /// leave**, so a batch that cannot stand is refused whole, naming the item,
     /// and one that only stands in order lands in order.
+    /// **A tick keeps all that its call says beside it**: the details, and the link it draws.
+    #[tokio::test]
+    async fn a_tick_in_a_batch_keeps_its_details_and_its_link() {
+        let jojobot = handler_of_a_bot().await;
+        ensure(&jojobot, "list:alpha").await;
+        ensure(&jojobot, "topic:beta").await;
+        let mut two = capture_args("list:alpha", "");
+        two["entries"] = json!(["tent", "stove"]);
+        served(&jojobot, "capture", two).await;
+        let ticks = |object: &str| {
+            json!({"subject": "list:alpha", "details": "because it rains", "shape": "about",
+                   "object": object, "ticks": [{"entry": "list:alpha#f1", "act": "done"}]})
+        };
+        let list = EntityId("list:alpha".into());
+
+        let unknown = served(&jojobot, "capture", ticks("topic:sigma")).await;
+        assert_eq!(unknown["status"], "blocked", "{unknown}");
+        let bare = json!({"subject": "list:alpha",
+                          "tick": {"entry": "list:alpha#f2", "act": "done"}});
+        let bare = served(&jojobot, "capture", bare).await;
+        assert_eq!(bare["status"], "blocked", "{bare}");
+        assert_eq!(jojobot.reads.recall(&list).unwrap().len(), 2, "{bare}");
+
+        served(&jojobot, "capture", ticks("topic:beta")).await;
+        let held = jojobot.reads.recall(&list).unwrap();
+        let tick = held.last().expect("the tick");
+        assert_eq!(tick.content, "done");
+        assert_eq!(tick.details.as_deref(), Some("because it rains"));
+        let edge = tick.edge.as_ref().map(|edge| edge.object.to_string());
+        assert_eq!(edge.as_deref(), Some("topic:beta"));
+    }
+
     #[tokio::test]
     async fn ticks_are_judged_in_order_and_a_batch_that_cannot_stand_writes_nothing() {
         let jojobot = handler_of_a_bot().await;

@@ -60,12 +60,12 @@ impl Rules<'_> {
         self.has_a_seat()?;
         if !self.engine {
             fits_an_answer(self.size, was, &fact, laid.before.as_ref())?;
-            // A value the kind does not know is refused in either bag, as it was sent.
+            // A value the kind does not know is refused in either bag of a new claim, as sent.
+            // An edit is asked about the thing alone: an own key of the claim is kept as sent.
             let mut said = after.clone();
-            let sent = patch
-                .fields
-                .iter()
-                .filter(|(_, value)| !value.trim().is_empty());
+            let new = laid.before.is_none();
+            let sent = patch.fields.iter();
+            let sent = sent.filter(|(_, value)| new && !value.trim().is_empty());
             said.extend(sent.map(|(key, value)| (key.clone(), value.clone())));
             told(prepare::kind::refuses_a_kind_change(
                 was,
@@ -125,8 +125,8 @@ impl Rules<'_> {
     }
 
     /// **Who may move the keys this write moves.** A key the caller names with another value than
-    /// the thing holds counts as moved, whatever bag it came in. The number of a thing, and a
-    /// bot's own ceilings, are refused by the name alone, where nothing moves.
+    /// the thing holds counts as moved, whatever bag it came in. The number of a thing is refused
+    /// by the name alone, where nothing moves, and so is an edit by a bot of its own ceiling.
     fn licence(&self, before: &Fields, after: &Fields) -> Option<MemoryError> {
         let (laid, chart) = (self.laid, self.chart(self.was));
         let caller = &chart.canonical(self.by.bot()?);
@@ -141,7 +141,10 @@ impl Rules<'_> {
         // number is judged by its name: a bot that writes into a thing does not name it.
         let new = laid.before.is_none();
         let moved = |&&Row { key, writer, .. }: &&Row| match writer {
-            Writer::Ceiling(_) if *caller == laid.handle && laid.names(key) => true,
+            Writer::Ceiling(_) if *caller == laid.handle && laid.names(key) => {
+                let said = sent.get(key).map(|sent| sent.trim());
+                laid.before.is_some() || said != before.get(key).map(|held| held.trim())
+            }
             Writer::Generation => laid.names(key) && !laid.patch.derived.contains(key),
             _ => {
                 let (held, named) = (before.get(key), sent.get(key));
@@ -259,8 +262,13 @@ impl Rules<'_> {
     /// needs now, may not lead back to the thing itself. A label on a claim sets no need.
     fn closes_a_loop(&self) -> Option<MemoryError> {
         let (was, laid, key) = (self.was, self.laid, readiness::DEPENDS_ON);
-        let named = laid.targets.get(key).filter(|_| laid.sets(key))?;
-        let path = readiness::closes_a_loop(key, &laid.home, named, |thing, key| {
+        let mut named = laid.targets.get(key).filter(|_| laid.sets(key))?.clone();
+        if laid.before.is_some() {
+            // An edit that takes a need off mends a loop that stands, one need at a time.
+            let held = was.links_from_key(&laid.home, &KeyId(key.to_string()));
+            named.retain(|need| !held.contains(need));
+        }
+        let path = readiness::closes_a_loop(key, &laid.home, &named, |thing, key| {
             was.links_from_key(thing, &KeyId(key.to_string()))
         })?;
         let handle = |object| was.handle_of(object).map(|handle| handle.0);

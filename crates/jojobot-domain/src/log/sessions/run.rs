@@ -186,9 +186,10 @@ impl Run {
             }
     }
 
-    /// Whether it takes a write at `now`, or why it does not.
+    /// Whether it takes a write at `now`, or why it does not. A run that stated its day is over by
+    /// that day alone, however long the clock has run on.
     pub fn takes_writes(&self, now: Timestamp) -> Result<(), MemoryError> {
-        let state = self.read_state(now, None);
+        let state = self.read_state(now, self.day());
         let reopened = state == SessionState::Wrapped && matches!(self.window, Window::Open(_));
         if state == SessionState::Active
             || reopened && self.window_ends_at().is_none_or(|end| now < end)

@@ -1283,16 +1283,16 @@ fn a_number_that_a_merge_brings_refuses_no_thought_of_the_survivor() {
     asked_by(HEAD, &state, "bot:eta", "bot:beta").expect("the merge brings no thought");
 }
 
-/// **A merge is held to the number the merged thing folds to**: the survivor's own, else the one
+/// **A merge is held to the lower of the two numbers**: what the survivor is held to, and the one
 /// the duplicate brings. At the number it lands, and one past it is refused.
 #[test]
-fn a_merge_is_held_to_the_number_of_claims_that_the_merged_thing_folds_to() {
+fn a_merge_is_held_to_the_lower_number_of_claims() {
     //   (the kind, the survivor's number, the duplicate's, the number the merge is held to)
     for (kind, own, brought, held_to) in [
-        ("thread", Some("4"), Some("3"), Some(4)),
+        ("thread", Some("4"), Some("3"), Some(3)),
         ("thread", Some("4"), Some("9"), Some(4)),
         ("thread", Some("4"), None, Some(4)),
-        ("thread", None, Some("9"), Some(9)),
+        ("thread", None, Some("9"), Some(3)),
         ("thread", None, Some("2"), Some(2)),
         ("thread", Some("4"), Some("many"), Some(4)),
         ("topic", None, Some("4"), Some(4)),

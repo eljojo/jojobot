@@ -236,26 +236,27 @@ async fn stars(s: &Session, subject: &str, rules: usize) {
 }
 
 #[tokio::test]
-async fn nobody_gets_more_seats_than_it_has() {
+async fn a_bot_with_more_rules_than_seats_keeps_them_and_takes_no_new_one() {
     let (story, s) = world(&[("bot:gamma", "Gamma"), ("bot:omega", "Omega")]).await;
     let head = story.as_bot("bot:assistant").await;
     sets(&head, "bot:gamma", json!({"rule_seats": "1"})).await;
     stars(&s, "bot:gamma", 1).await;
     stars(&s, "bot:omega", 1).await;
-    let seats = "SeatsFull";
     let fold = folding("bot:omega", "bot:gamma");
-    stays(&story, &head, "merge_entities", fold, seats).await;
+    head.call("merge_entities", fold).await;
+    let rule = json!({"subject": "bot:gamma", "content": "one more rule",
+                      "fields": {"starred": "true"}});
+    stays(&story, &s, "capture", rule, "SeatsFull").await;
 
-    // A thing that is no bot has no seats, and does not become a bot with too many.
     s.add("topic:kappa", "Kappa").await;
     stars(&s, "topic:kappa", 6).await;
     let into = renaming("topic:kappa", "bot:kappa");
-    stays(&story, &s, "rename_entity", into, seats).await;
+    s.call("rename_entity", into).await;
 }
 
 #[tokio::test]
-async fn a_document_with_sections_stays_a_document() {
-    let (story, s) = world(&[]).await;
+async fn a_document_with_sections_may_change_its_kind() {
+    let (_story, s) = world(&[]).await;
     s.add("document:theta", "Theta").await;
     let out = renaming("document:theta", "topic:theta");
     s.call(
@@ -263,10 +264,150 @@ async fn a_document_with_sections_stays_a_document() {
         json!({"document": "document:theta", "markdown": "# Kiln\n\nThe flue is cold.\n"}),
     )
     .await;
-    stays(&story, &s, "rename_entity", out, "DocumentKeepsItsKind").await;
-    s.add("document:kappa", "Kappa").await;
-    s.call("rename_entity", renaming("document:kappa", "topic:kappa"))
+    s.call("rename_entity", out).await;
+    let page = s
+        .call(
+            "recall",
+            json!({"subject": "topic:theta", "facts": true, "details": true}),
+        )
         .await;
+    page.says("The flue is cold.");
+}
+
+/// **A rule asks no more of a rename, a merge, an edit or a resend than the release before did.**
+/// Each of these calls landed on release 9.3.6.
+#[tokio::test]
+async fn what_the_release_before_let_through_still_lands() {
+    let (story, s) = world(&[("bot:delta", "Delta")]).await;
+    let head = story.as_bot("bot:assistant").await;
+
+    s.add("thing:alpha", "Alpha").await;
+    s.add("topic:beta", "Beta").await;
+    sets(&s, "thing:alpha", json!({"waiting_on": "topic:beta"})).await;
+    s.call("rename_entity", renaming("thing:alpha", "work:alpha"))
+        .await;
+
+    s.add("thing:fern", "Fern").await;
+    s.add_under("thing:fern", "rhythm:gamma", "Gamma").await;
+    sets(&s, "rhythm:gamma", json!({"cadence_days": "7"})).await;
+    let note = s.fact("rhythm:gamma", "a note").await;
+    let label = json!({"address": note, "fields": {"cadence_days": "weekly"}});
+    s.call("update_fact", label).await;
+    let recalled = json!({"subject": "rhythm:gamma"});
+    let held = s.call("recall", recalled).await.json();
+    assert_eq!(held["objects"][0]["fields"]["cadence_days"], "7", "{held}");
+
+    let ceilings = ["rule_seats", "thought_capacity", "thought_body_cap"];
+    let delta = story.as_bot("bot:delta").await;
+    for key in ceilings {
+        let own = |value: &str| {
+            let mut own = json!({"one_liner": format!("sent with {key}")});
+            own[key] = value.into();
+            own
+        };
+        sets(&head, "bot:delta", own("30")).await;
+        sets(&delta, "bot:delta", own("30")).await;
+        let label = json!({"subject": "bot:delta", "content": "a note", "fields": {key: "30"}});
+        delta.call("capture", label).await;
+        let whole = json!({"handle": "bot:delta", "sets": own("30")});
+        delta.call("update_entity", whole).await;
+        let more = json!({"subject": "bot:delta", "content": "more", "sets": own("31")});
+        stays(&story, &delta, "capture", more, "KeyNotYours").await;
+    }
+}
+
+/// **The reserve lets one claim into an exactly full thing**, and a batch spends none of it.
+#[tokio::test]
+async fn a_batch_does_not_borrow_past_a_record_ceiling() {
+    let (story, s) = world(&[]).await;
+    let head = story.as_bot("bot:assistant").await;
+    s.add("list:kappa", "Kappa").await;
+    sets(&head, "list:kappa", json!({"record_capacity": "3"})).await;
+    s.fact("list:kappa", "tent").await;
+    let two = json!({"subject": "list:kappa", "entries": ["stove", "kettle"], "borrow": true});
+    let before = story.log_events().await;
+    s.refused("capture", two).await.says("nothing was written");
+    assert_eq!(story.log_events().await, before);
+    s.fact("list:kappa", "stove").await;
+    let one = json!({"subject": "list:kappa", "content": "kettle", "borrow": true});
+    s.call("capture", one).await;
+}
+
+/// **No merge goes past a ceiling**: not the one that the thing that stays had, nor the one it has
+/// after. Of two record ceilings the lower one counts, whichever was written last. The keys come
+/// from the program, so a new ceiling has to say here what a merge does with it.
+#[tokio::test]
+async fn a_merge_goes_past_no_ceiling() {
+    use jojobot_domain::memory::{Writer, kinds};
+    let ceilings = kinds::every_row().filter(|row| matches!(row.writer, Writer::Ceiling(_)));
+    for key in ceilings.map(|row| row.key) {
+        let (small, large, code) = match key {
+            "record_capacity" => ("3", "9", "OverCapacity"),
+            "thought_capacity" => ("1", "10", "MergeOverfillsRoom"),
+            "thought_body_cap" => ("9", "90", "MergeThoughtTooLong"),
+            // The rules past the seats stay, and a boot carries as many as it has seats.
+            "rule_seats" => continue,
+            // It bounds how long a thought counts, and not how many a thing holds.
+            "thought_ages_after_runs" => continue,
+            // These two are no numbers: they say how a bot boots.
+            "claims_role" | "requires_agent" => continue,
+            new => panic!("say what a merge does with {new}"),
+        };
+        let (gamma, omega) = ("thread:gamma", "thread:omega");
+        for (numbers, lands) in [
+            ([(gamma, small), (omega, large)], false),
+            ([(gamma, large), (omega, small)], false),
+            ([(omega, small), (gamma, large)], key != "record_capacity"),
+        ] {
+            let (story, s) = world(&[]).await;
+            let head = story.as_bot("bot:assistant").await;
+            head.call("capture", reporting_to("bot:otto", "bot:assistant"))
+                .await;
+            s.add("thing:fern", "Fern").await;
+            for thread in [gamma, omega] {
+                s.add(thread, thread).await;
+                let thought = json!({"subject": thread, "content": "it wants a new needle",
+                                     "shape": "connection", "object": "thing:fern"});
+                s.call("capture", thought).await;
+            }
+            for (thread, value) in numbers {
+                let mut own = json!({"record_capacity": "9"});
+                own[key] = value.into();
+                sets(&head, thread, own).await;
+            }
+            let fold = folding(omega, gamma);
+            match lands {
+                true => drop(head.call("merge_entities", fold).await),
+                false => stays(&story, &head, "merge_entities", fold, code).await,
+            }
+        }
+    }
+}
+
+/// **A loop of needs that a merge made comes undone one need at a time**, and an edit makes none.
+#[tokio::test]
+async fn a_standing_loop_of_needs_can_be_edited_out() {
+    let (_story, s) = world(&[]).await;
+    for work in ["alpha", "beta", "omega", "gamma", "kappa"] {
+        s.add(&format!("work:{work}"), work).await;
+    }
+    let needs = |work: &str, needs: &str| json!({"subject": work, "content": "it waits", "sets": {"depends_on": needs}});
+    let alpha = needs("work:alpha", "work:gamma,work:kappa");
+    let held = s.call("capture", alpha).await.json()["address"].clone();
+    s.call("capture", needs("work:beta", "work:alpha")).await;
+    s.call("capture", needs("work:omega", "work:alpha")).await;
+    let edit = |change: Value| json!({"address": held, "sets_add": change});
+    let said = s.refused("update_fact", edit(json!({"depends_on": "work:beta"})));
+    said.await.says("would close a loop of needs");
+
+    s.call("merge_entities", folding("work:gamma", "work:beta"))
+        .await;
+    s.call("merge_entities", folding("work:kappa", "work:omega"))
+        .await;
+    for need in ["work:beta", "work:omega"] {
+        let off = json!({"address": held, "sets_remove": {"depends_on": need}});
+        s.call("update_fact", off).await;
+    }
 }
 
 #[tokio::test]

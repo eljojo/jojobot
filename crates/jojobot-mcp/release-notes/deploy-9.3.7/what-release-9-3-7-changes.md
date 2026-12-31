@@ -46,12 +46,14 @@ Writing:
 - A resend of a `request_id` that release 9.3.6 left half written is refused, and the refusal names what landed. jojobot keeps a `request_id` for 72 hours, so a later resend can write the whole call again.
 - A retry of a `journal` entry whose focus did not save before the upgrade is refused.
 - A thing is not moved under a thing that sits under it.
+- An `update_fact` that would close a loop of needs in `depends_on` is refused, as a `capture` always was. The refusal shows the loop. Take one of its needs off with `sets_remove`, then send the edit again. A loop that stands already can be taken apart one need at a time.
 - One write refuses two spellings of one key that differ only in space.
 - A bot that made a thread cannot set its ceilings, also when the thread has no claim of that bot.
 - In `update_fact` with two bad arguments, a bad `stale_after` is named first.
 - A refusal of a name that another kind holds names the token and the reason in its first answer.
 - A session whose key the store refused at the start keeps it from its first write.
 - A date that you edit in an old claim now moves the due day.
+- A `restore_to` sent again with the same `request_id` returns the first receipt and restores nothing. It restored a second time. To restore again, send a new `request_id`.
 - A section that `restore_to` brings back as a new claim keeps its days.
 - A member whose number was taken back can leave its collection. The number stays retired.
 - A `view` that names several owners in `where` finds the work of all of them.
@@ -75,8 +77,10 @@ Writing:
 
 Bots and roles:
 - The instance has one head, at the top of the assistant's `reports_to` chain.
+- A merge is refused when the thoughts it brings do not fit the `thought_capacity` or `thought_body_cap` that the merged thing would hold, also when that number comes with the one that is merged away.
 - To merge a bot you need the right to archive it and the bot that stays.
 - The settings record cannot be renamed, moved, merged or archived.
+- The person who is the operator cannot be archived, or merged into another person. To put that person away, the head of the instance first names another person as `operator` on `topic:instance`.
 - The chart decides which bot may archive or restore a bot.
 - Only the head of the instance changes who the operator is. Another bot with reports and nobody above it is now refused.
 - A handle that a bot has had is not given to anything else. The bot itself may take it back.
@@ -87,10 +91,17 @@ Bots and roles:
 - After a restart, a run is not given the lesson about the run name again. A compaction report still asks for the lessons again.
 - A `start_here` of a bot with no mailbox no longer says `healed`, or that jojobot opened the box. The answer still names the box.
 - The orientation says that each bot has a box. It spoke of named boxes.
+- A run that lost its role to a run with the operator's code is over for every write: a `capture` of it is refused, as its `journal` was. Start again with `start_here`, then send the words again.
+- A `start_here` that sends a code when nobody is named as the operator is refused with the reason. Start without `challenge` and `code`.
+- A `wrap_session` that cannot release a role of the run writes nothing. The run goes on and holds the role. Send the call again.
 - A session key that no longer opens its run gets the reason, also when more than 1,024 keys ended after it.
 
 Mail:
 - A bot stays a bot. In 9.3.6 a rename or a merge could give a bot another kind, for example make it a thing. Now it is refused, with mail or without. To put something else in the place of a bot, archive the bot, then add the thing.
+- A thing whose `status` is `done` does not become a `work` or a `project` while something in its `depends_on` is unfinished. Finish that first, or set another `status`, then rename.
+- A person with mail is not merged into a thing of another kind, as a rename always refused. A person's mail is private. Keep the person, or merge into another person.
+- The bot that stays after a merge can replace an unread message of the merged bot with `supersedes`. It was refused.
+- A letter that you sent to a bot that has since become a thing opens for you with `read_message`. It was refused. No other bot can read it.
 - A session key whose bot already became something else is refused by every call that needs one.
 - A post to a bot that has no mailbox yet is accepted and waits for that bot. It was refused.
 - The bot that stays after a merge lists the mail that the merged bot sent, when `list_sent` names the merged bot as `sender`. The list without `sender` does not show that mail while the merged bot keeps its handle.

@@ -109,34 +109,6 @@ async fn a_bot_does_not_send_its_own_ceiling_even_unchanged() {
     }
 }
 
-/// A new claim is held as an edit is: the value that already stands is refused too.
-#[tokio::test]
-async fn a_bot_does_not_capture_its_own_ceiling_at_the_value_that_stands() {
-    for key in ["rule_seats", "thought_capacity", "record_capacity"] {
-        let (story, s) = Story::begin_with_session("bot:otto").await;
-        s.add("bot:delta", "Delta").await;
-        let mut ceiling = json!({});
-        ceiling[key] = json!("3");
-        written(
-            &s,
-            "bot:delta",
-            "has room for three",
-            json!({"sets": ceiling}),
-        )
-        .await;
-        let delta = story.as_bot("bot:delta").await;
-        let before = held(&delta, "bot:delta").await;
-
-        delta
-            .refused(
-                "capture",
-                json!({"subject": "bot:delta", "content": "has room for three", "sets": ceiling}),
-            )
-            .await;
-        assert_eq!(held(&delta, "bot:delta").await, before, "{key}");
-    }
-}
-
 /// Two marks made one at a time, then both in one call under one request id.
 #[tokio::test]
 async fn a_bulk_review_under_a_request_id_marks_every_thing() {
