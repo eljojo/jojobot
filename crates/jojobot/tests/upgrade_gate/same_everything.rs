@@ -77,22 +77,50 @@ fn records(held: &Answers) -> impl Iterator<Item = &String> {
         .map(|(key, _)| key)
 }
 
-/// **What this release may add.** It posts one note to a box, and a bot that had no record
-/// gets one, with one write.
+/// The ids that the last line of a release-note message lists.
+fn notes_carried(message: &Value) -> Option<std::collections::BTreeSet<&str>> {
+    let line = message["body"].as_str()?.trim_end().lines().last()?;
+    let listed = line.strip_prefix("Notes: ")?;
+    Some(listed.split(',').map(str::trim).collect())
+}
+
+/// **What this release may add.** It posts its notes to a box, in as many messages as they take,
+/// and a bot that had no record gets one, with one write.
 struct Added {
     notes: std::collections::BTreeSet<String>,
+    /// How many messages a box got, for each box that got some.
+    to_a_box: std::collections::BTreeSet<u64>,
     records: std::collections::BTreeSet<String>,
 }
 
 fn added(old: &Answers, new: &Answers) -> Added {
-    let mut boxes = std::collections::BTreeSet::new();
+    let mut boxes = std::collections::BTreeMap::<String, Vec<Option<_>>>::new();
+    let shipped = shipped_notes();
     let notes = new
         .iter()
         .filter(|(key, value)| !old.contains_key(*key) && is_a_release_note(value))
         .filter_map(|(key, value)| Some((key.strip_prefix("message/")?, value)))
-        .filter(|(_, value)| boxes.insert(value["mailbox"].to_string()))
+        .filter(|(_, value)| {
+            let posted = boxes.entry(value["mailbox"].to_string()).or_default();
+            let carried = notes_carried(value);
+            // A message after the first carries notes of this build that no other one carries.
+            let another = |carried: &std::collections::BTreeSet<&str>| {
+                carried.iter().all(|id| shipped.contains(*id))
+                    && posted.iter().all(|before: &Option<_>| {
+                        before
+                            .as_ref()
+                            .is_some_and(|before| carried.is_disjoint(before))
+                    })
+            };
+            let allowed = posted.is_empty() || carried.as_ref().is_some_and(another);
+            if allowed {
+                posted.push(carried);
+            }
+            allowed
+        })
         .map(|(id, _)| id.to_string())
         .collect();
+    let to_a_box = boxes.values().map(|posted| posted.len() as u64).collect();
     let mut bots: std::collections::BTreeSet<&str> =
         records(old).filter_map(|key| bot_of_claim(key)).collect();
     let records = records(new)
@@ -100,7 +128,11 @@ fn added(old: &Answers, new: &Answers) -> Added {
         .filter(|key| bot_of_claim(key).is_some_and(|bot| bots.insert(bot)))
         .map(|key| key.trim_start_matches("claim/").to_string())
         .collect();
-    Added { notes, records }
+    Added {
+        notes,
+        to_a_box,
+        records,
+    }
 }
 
 /// The bytes that the notice to the asker takes in an answer: its name, its value and the
@@ -111,10 +143,10 @@ fn notice_size(answer: &Value) -> u64 {
         .map_or(0, |bar| "\"status_bar\":,".len() + bar.to_string().len()) as u64
 }
 
-/// **The notice to the asker may count the one new release note, and do nothing else.** The
+/// **The notice to the asker may count the new messages of a box, and do nothing else.** The
 /// size of an answer past the ceiling may then grow by what the notice grew, exactly.
 /// What holds to this is taken off both sides; what does not stays, and reads as a change.
-fn without_the_new_mail(before: &mut Value, after: &mut Value, a_note_was_posted: bool) {
+fn without_the_new_mail(before: &mut Value, after: &mut Value, added: &Added) {
     let count = |answer: &Value| answer["status_bar"]["mail_waiting"].as_u64().unwrap_or(0);
     let rest = |answer: &Value| {
         let mut bar = answer["status_bar"]
@@ -124,7 +156,8 @@ fn without_the_new_mail(before: &mut Value, after: &mut Value, a_note_was_posted
         bar.remove("mail_waiting");
         bar
     };
-    if !a_note_was_posted || count(after) != count(before) + 1 || rest(after) != rest(before) {
+    let more = count(after).checked_sub(count(before));
+    if !more.is_some_and(|more| added.to_a_box.contains(&more)) || rest(after) != rest(before) {
         return;
     }
     let grown = notice_size(after).checked_sub(notice_size(before));
@@ -345,7 +378,7 @@ pub(super) fn differences(old: &Answers, new: &Answers) -> Vec<String> {
             None => found.push(format!("lost: {key}")),
             Some(after) => {
                 let (mut before, mut after) = (before.clone(), after.clone());
-                without_the_new_mail(&mut before, &mut after, !added.notes.is_empty());
+                without_the_new_mail(&mut before, &mut after, &added);
                 without_the_words_of_a_refusal(&mut before, &mut after);
                 if key.starts_with("thing-history/") {
                     without_the_row_writes(&mut before, &mut after);
@@ -475,6 +508,47 @@ fn only_a_release_note_and_its_record_may_be_added() {
     after.insert("message/zeta".into(), json!({"sender": "bot:alpha"}));
     after.insert("claim/thing:alpha#f2".into(), json!({"content": "eta"}));
     assert_eq!(differences(&held(), &after).len(), 2);
+}
+
+/// **The notes of a release may take several messages in a box.** Each one after the first carries
+/// notes that this build ships and that no other message there carries, and the notice counts them.
+#[test]
+fn the_notes_of_a_release_may_take_several_messages() {
+    let member = "a-member-whose-number-was-taken-back-can-leave-its-collection";
+    let start = "a-start-needs-a-store-that-release-9-3-6-has-started-over";
+    let message = |last_line: String| json!({"sender": "jojobot", "mailbox": "alpha", "body": format!("eta\n\n{last_line}")});
+    let bar = |waiting: u64| json!({"content": "beta", "status_bar": {"mail_waiting": waiting}});
+    let mut before = held();
+    before.insert("claim/thing:alpha#f1".into(), bar(1));
+    let after = |second: Value, waiting: u64| {
+        let mut after = before.clone();
+        after.insert("claim/thing:alpha#f1".into(), bar(waiting));
+        let first = message(format!("Notes: {member}"));
+        for (id, told) in [("epsilon", first), ("zeta", second)] {
+            after.insert(format!("message/{id}"), told);
+            after.insert(format!("message-history/{id}"), json!({}));
+        }
+        after
+    };
+    let another = message(format!("Notes: {start}"));
+    let found = differences(&before, &after(another.clone(), 3));
+    assert_eq!(found, Vec::<String>::new());
+    // The notice counts one more, or one less, than the box got.
+    for waiting in [2, 4] {
+        let found = differences(&before, &after(another.clone(), waiting));
+        assert_eq!(found.len(), 1, "{waiting}: {found:?}");
+    }
+    // The second message repeats a note, carries one of no release, or lists none.
+    for line in [
+        format!("Notes: {member}"),
+        format!("Notes: {start}, {member}"),
+        format!("Notes: {start}, no-note-has-this-id"),
+        String::new(),
+    ] {
+        let found = differences(&before, &after(message(line.clone()), 2));
+        assert_eq!(found.len(), 2, "{line}: {found:?}");
+        assert!(found.iter().all(|one| one.contains("zeta")), "{found:?}");
+    }
 }
 
 #[test]
