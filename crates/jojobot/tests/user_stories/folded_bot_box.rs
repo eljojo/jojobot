@@ -414,3 +414,41 @@ async fn a_bot_the_store_held_with_no_box_starts_later_and_reads_what_waited() {
     let lisa = story.as_bot("bot:lisa").await;
     lisa.drain().await.says("the damper is stuck").says(&id);
 }
+
+/// **A bot gains no rights by a merge that it may not make.** A session of a merged bot acts as the
+/// bot that stays, so a bot merges neither itself nor a bot below it into a bot it has no right
+/// over, and the refusal writes nothing. The head makes the same merge.
+#[tokio::test]
+async fn a_bot_merges_nothing_into_a_bot_it_has_no_right_over() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    for bot in ["gamma", "delta", "sigma", "tau"] {
+        s.add(&format!("bot:{bot}"), bot).await;
+    }
+    let assistant = story.as_bot("bot:assistant").await;
+    for (bot, to) in [("bot:tau", "bot:gamma"), ("bot:sigma", "bot:delta")] {
+        let placed = json!({
+            "subject": bot, "content": "who it reports to",
+            "provenance": "testimony", "sets": {"reports_to": to},
+        });
+        assistant.call("capture", placed).await;
+    }
+    let gamma = story.as_bot("bot:gamma").await;
+    let tau = story.as_bot("bot:tau").await;
+    let mail = s.post("bot:sigma", "the figure", "wiggum").await;
+    let below = json!({"message_id": mail});
+
+    let before = story.log_events().await;
+    for (bot, merged) in [(&gamma, "gamma"), (&gamma, "tau"), (&tau, "tau")] {
+        for survivor in ["bot:delta", "bot:assistant"] {
+            let merge = json!({"duplicate": format!("bot:{merged}"), "survivor": survivor});
+            let said = bot.refused("merge_entities", merge).await.json();
+            assert_eq!(said["refusal_code"], "HandleDeclined", "{said}");
+        }
+    }
+    gamma.refused("read_message", below.clone()).await;
+    assert_eq!(story.log_events().await, before);
+
+    let merge = json!({"duplicate": "bot:gamma", "survivor": "bot:delta"});
+    assistant.call("merge_entities", merge).await;
+    gamma.call("read_message", below).await;
+}

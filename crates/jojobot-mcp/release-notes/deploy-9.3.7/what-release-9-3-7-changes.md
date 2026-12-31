@@ -19,7 +19,7 @@ Reading and search:
 - A `recall` by `needed_by` finds every thing that other work needs.
 - A `recall` that filters on what a claim says counts in `archived_excluded` only the archived things that the filter keeps. It counted them before the filter.
 - A number that a collection does not hold answers with the nearest five and the next free one.
-- `list_runs` and the board show the runs of a bot that merged into yours.
+- `list_runs` and the board show the runs of a bot that merged into yours. They are listed under the bot that stays, and no longer under the old handle.
 - A `recall` with `built_on` lists the claims oldest first.
 - The search page on the web says how many hits lie past the ones that it lists.
 - The web page of a bot with no mail shows an empty mailbox section. It said that the bot owns no mailbox.
@@ -79,13 +79,15 @@ Writing:
 - `put_document` accepts `@<collection>/<N>/<M>` in one section when another section of the same call has `@<collection>/<N>` alone. It refused the call.
 
 Bots and roles:
-- The instance has one head, at the top of the assistant's `reports_to` chain. An assistant that reports to nobody is the head, also when no bot reports to it.
+- The instance has one head, at the top of the assistant's `reports_to` chain, also when no bot that is not archived reports to it. An assistant that reports to nobody is the head, also when no bot reports to it. With no report that is not archived, the head can archive, restore and merge a role of another bot. It was refused.
 - A merge is refused when the thoughts it brings do not fit the `thought_capacity` or `thought_body_cap` that the merged thing would hold, also when that number comes with the one that is merged away.
 - To merge a bot you need the right to archive it and the bot that stays.
+- When a bot is merged into another bot, a session that it has open acts as the other bot at once, with the rights and the box of that bot. Before, this began at the next restart.
 - The settings record cannot be renamed, moved, merged or archived.
 - The person who is the operator cannot be archived, or merged into another person. To put that person away, the head of the instance first names another person as `operator` on `topic:instance`.
 - The chart decides which bot may archive or restore a bot.
 - Only the head of the instance changes who the operator is. Another bot with reports and nobody above it is now refused. An assistant that reports to nobody, and that no bot reports to, not even an archived one, may now change or clear `operator`. It was refused.
+- While the bot at the top of the chain is archived, its own open session cannot rename, retype or move a role of another bot. It could.
 - A handle that a bot has had is not given to anything else. The bot itself may take it back.
 - `bot:assistant` and `bot:defrag` keep their handles. Their display names stay free.
 - A thing keeps its protection when it gets another kind, is moved or is merged. The refusal names who may do it.
