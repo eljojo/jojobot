@@ -129,9 +129,8 @@ impl Turn<'_> {
                 "MailboxRenameWouldChangeWhoMayRead",
             );
             let say = format!(
-                "'{from}' has mail, and who may read mail goes by the kind of the one it was left \
-                 for: a person's is private, a bot's is read by that bot, and nothing else has \
-                 any. Keep it in its kind, or leave it as it is"
+                "Who may read mail goes by kind: a person's mail is private, and a bot's mail is \
+                 for that bot. Keep '{from}' in its kind, or leave it as it is"
             );
             return Err(act.refuse(codes.0, codes.1, say).into());
         }

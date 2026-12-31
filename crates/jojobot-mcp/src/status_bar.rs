@@ -160,7 +160,7 @@ impl Jojobot {
         }
         let counted = self
             .reads
-            .mail(|post| Some(post.count(post.owner(bot)?).counts));
+            .mail(|post| Some(post.count(post.bot(bot).ok()?).counts));
         counted.map(|counts| (counts.new, counts.read))
     }
 }

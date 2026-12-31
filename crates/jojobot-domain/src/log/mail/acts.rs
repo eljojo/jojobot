@@ -70,6 +70,12 @@ impl<'a> Post<'a> {
         matches!(kind, Some(EntityKind::BOT | EntityKind::PERSON)).then_some(owner)
     }
 
+    /// **A bot's box as it stands now**: a key names whoever its bot has become.
+    pub fn bot(&self, name: &EntityId) -> Result<&'a ObjectId, MemoryError> {
+        let owner = self.owner(name).filter(|one| self.is(one, EntityKind::BOT));
+        owner.ok_or_else(|| no_reader(name))
+    }
+
     fn whose(&self, name: &EntityId) -> Result<&'a ObjectId, MemoryError> {
         self.owner(name).ok_or_else(|| no_reader(name))
     }
@@ -80,10 +86,23 @@ impl<'a> Post<'a> {
             .is_some_and(|owner| !self.mail_of(owner).is_empty())
     }
 
-    /// **Whether what `from` was left would get other readers under the name `to`.**
+    /// **Whether the name `to` would give what `from` was left other readers.** A bot that
+    /// becomes a person counts with mail or without: its run would hold a person's box.
     pub fn changes_readers(&self, from: &EntityId, to: &EntityId) -> bool {
         let now = self.claims.canonical_handle(from.as_str());
-        now.is_some_and(|now| now.kind() != to.kind() && self.has_mail(&now))
+        let persons = Some(EntityKind::PERSON);
+        now.is_some_and(|now| {
+            let made = now.kind() == Some(EntityKind::BOT) && to.kind() == persons;
+            now.kind() != to.kind() && (made || self.keeps_anything(&now))
+        })
+    }
+
+    /// Whether anything is kept for this one, readable or not, of whatever kind it is now.
+    fn keeps_anything(&self, name: &EntityId) -> bool {
+        self.claims.wearer_of(name.as_str()).is_some_and(|object| {
+            let unread = |one| self.mail.unreadable_of(one).next().is_some();
+            !self.mail_of(object).is_empty() || self.all_of(object).any(unread)
+        })
     }
 
     /// **Who has the mail that was left for this one**: the one it was folded into when that is
@@ -421,8 +440,7 @@ impl<'a> Post<'a> {
                 new.sender
             ))
         })?;
-        let mine = self.owner(&EntityId(new.sender.trim().into()));
-        let mine = mine.filter(|mine| self.is(mine, EntityKind::BOT));
+        let mine = self.bot(&EntityId(new.sender.trim().into())).ok();
         if let Some(answered) = &new.in_reply_to {
             validate_message_id(answered)?;
             if !self.mail.holds(answered) {
@@ -629,7 +647,7 @@ impl<'a> Post<'a> {
 
     /// **Take delivery of all an owner is owed**, oldest first.
     pub fn read_all(&self, owner: &EntityId, taker: TakenBy, at: Timestamp) -> Decided<Delivery> {
-        let owner = self.whose(owner)?;
+        let owner = self.bot(owner)?;
         let (changes, messages) = self.taken(self.owed(owner), taker, at);
         let events = changes
             .into_iter()

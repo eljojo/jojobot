@@ -160,6 +160,7 @@ impl Jojobot {
         if let Some(reason) = reason {
             let (id, reason) = (ids[0].clone(), reason.to_string());
             let aside = self.on_mail(&caller, move |post, at| {
+                post.bot(&bot)?;
                 post.set_aside(&id, &bot, &reason, at)
             });
             return match aside.await {
@@ -182,6 +183,7 @@ impl Jojobot {
         }
         let notes = asked.map(str::to_string);
         let finish = self.on_mail(&caller, move |post, at| {
+            post.bot(&bot)?;
             post.finish(&ids, &bot, notes.as_deref(), at)
         });
         let (messages, moved) = match finish.await {
