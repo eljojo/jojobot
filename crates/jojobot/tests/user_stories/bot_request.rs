@@ -119,6 +119,31 @@ async fn an_app_binds_a_runtime_to_a_run_and_the_bot_reads_it() {
         .await
         .json();
     assert_eq!(resumed["session"]["bound_request"], "bot-request:alpha");
+    // A compaction reported without the key is told the request of the run, and another agent
+    // reports none.
+    let lost = json!({"bot": "homer", "compacted": true});
+    let reported = story.call("start_here", lost.clone()).await.0.json();
+    assert_eq!(reported["session"]["bound_request"], "bot-request:alpha");
+    assert!(reported["session"]["sid"].is_null(), "{reported}");
+    let mut other = lost;
+    other["agent"] = json!("rt-2");
+    let before = story.log_events().await;
+    let refused = story
+        .call_either("start_here", other.clone())
+        .await
+        .0
+        .json();
+    assert_eq!(refused["session"]["available"], false, "{refused}");
+    assert!(
+        refused.to_string().contains("bot-request:alpha"),
+        "{refused}"
+    );
+    assert_eq!(story.log_events().await, before);
+    // Beside a wrap code no agent is asked for, so the answer names no request.
+    other["resume"] = json!("wc-of-an-older-run");
+    let coded = story.call("start_here", other).await.0.json();
+    assert_eq!(coded["session"]["run"], reported["session"]["run"]);
+    assert!(coded["session"]["bound_request"].is_null(), "{coded}");
     marge.names_lisa_the_operator().await;
     let (challenge, code) = super::chain_of_trust::ask_and_read(&story, "homer").await;
     let (coded, coded_run) = story

@@ -539,7 +539,7 @@ impl Jojobot {
         let frame = frame.and_then(|name| jiff::tz::TimeZone::get(name).ok());
         let frame = frame.unwrap_or(jiff::tz::TimeZone::UTC);
         let day = today.unwrap_or_else(|| self.clock().today_in(&frame));
-        let resume = resume.filter(|_| !compacted);
+        let (sent, resume) = (resume, resume.filter(|_| !compacted));
         let by_wrap_code = resume.is_some_and(jojobot_domain::session::is_wrap_code);
         let offered_at = match (bot, resume, offer_code) {
             (Some(bot), Some(_), Some(code)) if !by_wrap_code => {
@@ -578,13 +578,20 @@ impl Jojobot {
         if let Some(bot) = bot {
             let start = Start {
                 bot: bot.clone(),
-                ask: match resume {
-                    None => Ask::Look,
+                ask: match sent {
+                    // Beside a report with a key the code changes nothing.
+                    Some(code)
+                        if jojobot_domain::session::is_wrap_code(code)
+                            && !(compacted && caller.is_some()) =>
+                    {
+                        Ask::Reopen(code.to_string())
+                    }
+                    Some(_) if compacted => Ask::Look,
                     Some(answer) if answer.eq_ignore_ascii_case(sid::NEW) => {
                         Ask::New { offered_at }
                     }
-                    Some(code) if by_wrap_code => Ask::Reopen(code.to_string()),
                     Some(name) => Ask::PickUp(name.to_string()),
+                    None => Ask::Look,
                 },
                 carried: caller
                     .filter(|run| run.bot == *bot)

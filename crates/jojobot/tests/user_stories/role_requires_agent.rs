@@ -195,3 +195,78 @@ async fn a_compaction_reported_without_a_key_names_the_agent_too() {
         assert!(reported["session"]["sid"].is_null(), "{asked}: {reported}");
     }
 }
+
+/// **A wrap code beside a compaction without a key asks for no agent and takes no role.** The code
+/// reopens nothing: the live run is the one that is answered. Beside a key it changes nothing.
+#[tokio::test]
+async fn a_wrap_code_beside_a_compaction_without_a_key_asks_for_no_agent() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    let told = story.as_bot("bot:marge").await;
+    told.journal("plans the dinners").await;
+    let wrapped = told
+        .call("wrap_session", json!({"story": "The dinners are planned."}))
+        .await;
+    let code = wrapped.field("wrap_code");
+    let marge = story.as_bot("bot:marge").await;
+    marge.journal("plans the lunches").await;
+    s.call("capture", marking("bot:marge", "true")).await;
+
+    let lost = json!({"bot": "marge", "compacted": true});
+    let mut coded = lost.clone();
+    coded["resume"] = json!(code);
+    coded["claim"] = json!("dev-dispatch");
+    let mut held = coded.clone();
+    held["sid"] = json!(marge.sid());
+    for report in [lost, held] {
+        let (refused, _) = story.call("start_here", report.clone()).await;
+        assert_eq!(refused.json()["session"]["available"], false, "{report}");
+    }
+    let (reported, _) = story.call("start_here", coded).await;
+    let reported = reported.json();
+    let session = &reported["session"];
+    assert_eq!(session["run"], marge.run(), "{reported}");
+    assert!(session["shown_and_taught"].is_string(), "{reported}");
+    for absent in ["sid", "claim", "bound_request"] {
+        assert!(session[absent].is_null(), "{absent}: {reported}");
+    }
+    assert!(reported["orientation"].is_string(), "{reported}");
+    marge.journal("plans the breakfasts").await;
+}
+
+/// **A report refused for its agent forgets nothing**, and a run name beside a report changes
+/// nothing: the agent of the live run answers for it, whatever run the name is of.
+#[tokio::test]
+async fn a_report_refused_for_its_agent_leaves_the_run_as_it_was() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("person:lisa", "Lisa").await;
+    let marge = story.as_bot("bot:marge").await;
+    let writes = json!({"subject": "person:lisa", "content": "orders the pie",
+                        "provenance": "testimony"});
+    assert!(
+        !marge
+            .call("capture", writes.clone())
+            .await
+            .teachings()
+            .is_empty()
+    );
+    s.call("capture", marking("bot:marge", "true")).await;
+
+    let lost = json!({"bot": "marge", "compacted": true, "resume": s.run()});
+    let held = json!({"bot": "marge", "compacted": true, "sid": marge.sid()});
+    for report in [lost.clone(), held.clone()] {
+        let (refused, _) = story.call("start_here", report).await;
+        assert_eq!(refused.json()["session"]["available"], false);
+    }
+    let mut more = writes;
+    more["content"] = json!("orders the donut");
+    let again = marge.call("capture", more).await;
+    assert!(again.teachings().is_empty(), "nothing was forgotten");
+
+    let mut hosted = held;
+    hosted["agent"] = json!("agent-marge-1");
+    story.call("start_here", hosted).await;
+    let (reported, _) = story.call("start_here", lost).await;
+    assert_eq!(reported.json()["session"]["run"], marge.run());
+}

@@ -262,8 +262,11 @@ impl Turn<'_> {
                 ));
             }
         };
-        let role = self.role_asked(start)?;
-        self.admits(start, Some(&run), role.as_deref())?;
+        // A wrap code beside the report reopens nothing, and asks for no agent.
+        let request = match start.ask {
+            Ask::Reopen(_) => None,
+            _ => self.admits(start, Some(&run), self.role_asked(start)?.as_deref())?,
+        };
         self.run = Some(run.clone());
         self.forget_context(&run)?;
         let begun = Begun {
@@ -273,7 +276,7 @@ impl Turn<'_> {
             board,
             role: None,
             granted: None,
-            request: None,
+            request,
         };
         Ok(Door::Begun(Box::new(begun)))
     }

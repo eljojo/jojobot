@@ -96,6 +96,10 @@ Bots and roles:
 - A `start_here` that sends a code when nobody is named as the operator is refused with the reason. Start without `challenge` and `code`.
 - A `wrap_session` that cannot release a role of the run writes nothing. The run goes on and holds the role. Send the call again.
 - A run that stated its day at the start takes writes by that day alone, however many days the clock of the server runs on. Its `journal` and its `wrap_session` land, as its `capture` did. They were refused.
+- A `start_here` with `compacted: true` that is refused for its agent writes nothing. In 9.3.6 the run had already forgotten its lessons, and its journal named the compaction.
+- A wrap code in `resume` beside `compacted: true` and a `sid` changes nothing: the agent is asked for and the role is claimed as without it. In 9.3.6 the code left out both.
+- A run name in `resume` beside `compacted: true` changes nothing, as the text says. In 9.3.6, without a `sid`, the agent was compared with the agent of the run named there. Now it is the agent of the live run.
+- A `start_here` with `compacted: true` for a `bot` that does not exist answers as every other `start_here` does: `refusal_code` is `BootingUnknown`, with the candidates. It was `InvalidArguments`.
 - A session key that no longer opens its run gets the reason, also when more than 1,024 keys ended after it.
 
 Mail:
