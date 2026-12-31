@@ -82,12 +82,17 @@ async fn a_key_whose_bot_is_no_bot_now_is_refused_by_every_verb() {
             head.merge_entities("thing:lambda", became, "one, twice", None)
                 .await;
         }
-        let calls = verbs.iter().map(|verb| (verb.as_str(), enough_for(verb, &letter)));
+        let calls = verbs
+            .iter()
+            .map(|verb| (verb.as_str(), enough_for(verb, &letter)));
         for (verb, args) in calls.chain([("start_here", json!({"compacted": true}))]) {
             let before = story.log_events().await;
             let answer = told(&kappa, verb, args.clone()).await;
             assert_eq!(story.log_events().await, before, "{verb} wrote");
-            assert!(!answer.to_string().contains("semaphore"), "{verb}: {answer}");
+            assert!(
+                !answer.to_string().contains("semaphore"),
+                "{verb}: {answer}"
+            );
             // These two are the way back to a key, so they answer whoever asks, as nobody.
             if ["ping", "start_here"].contains(&verb) && args == json!({}) {
                 assert_eq!(answer["carried_session"], "gone", "{verb}: {answer}");
