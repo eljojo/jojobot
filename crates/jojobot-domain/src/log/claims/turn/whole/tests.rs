@@ -161,7 +161,7 @@ fn each_act_says_who_may_do_it() {
         .flat_map(|thing| ACTS.map(|act| row(&state, act, thing)));
     let rows: Vec<_> = rows.filter(|row| !row.ends_with(": everybody")).collect();
     let expected = "\
-bot:gamma retype: alpha beta | HandleDeclined RetypeCarriesGuardedKeys
+bot:gamma retype: nobody | MailboxRenameWouldChangeWhoMayRead
 bot:gamma archive: alpha beta gamma assistant | HandleDeclined
 bot:gamma restore: alpha beta gamma assistant | HandleDeclined
 bot:gamma merge: alpha | HandleDeclined MergeCarriesGuardedKeys

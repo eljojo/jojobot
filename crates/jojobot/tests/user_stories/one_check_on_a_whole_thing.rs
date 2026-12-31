@@ -47,14 +47,14 @@ async fn world(bots: &[(&str, &str)]) -> (Story, Session) {
 
 #[tokio::test]
 async fn a_bot_is_not_ended_by_giving_it_another_kind() {
-    let (story, s) = world(&[("bot:gamma", "Gamma"), ("bot:omega", "Omega")]).await;
+    let (story, _s) = world(&[("bot:gamma", "Gamma"), ("bot:omega", "Omega")]).await;
     let omega = story.as_bot("bot:omega").await;
     let retype = renaming("bot:gamma", "topic:gamma");
-    stays(&story, &omega, "rename_entity", retype.clone(), OWNS).await;
-
     let head = story.as_bot("bot:assistant").await;
-    head.call("rename_entity", retype).await;
-    s.call("recall", json!({"subject": "topic:gamma"})).await;
+    for who in [&omega, &head] {
+        let code = "MailboxRenameWouldChangeWhoMayRead";
+        stays(&story, who, "rename_entity", retype.clone(), code).await;
+    }
 }
 
 #[tokio::test]
@@ -251,28 +251,6 @@ async fn nobody_gets_more_seats_than_it_has() {
     stars(&s, "topic:kappa", 6).await;
     let into = renaming("topic:kappa", "bot:kappa");
     stays(&story, &s, "rename_entity", into, seats).await;
-}
-
-#[tokio::test]
-async fn claims_of_others_do_not_become_too_many_thoughts() {
-    let (story, s) = world(&[("bot:gamma", "Gamma"), ("bot:omega", "Omega")]).await;
-    let head = story.as_bot("bot:assistant").await;
-    s.add("topic:theta", "Theta").await;
-    sets(&head, "bot:gamma", json!({"thought_capacity": "2"})).await;
-    let link = |words: &str| {
-        json!({"subject": "bot:gamma", "content": words, "shape": "connection",
-               "object": "topic:theta"})
-    };
-    // What another bot connects to a bot is an ordinary claim, and on a topic it is a thought.
-    s.call("capture", link(&"a long line ".repeat(30))).await;
-    let out = renaming("bot:gamma", "topic:gamma");
-    let long = "ThoughtTooLong";
-    stays(&story, &head, "rename_entity", out.clone(), long).await;
-    for words in ["one", "two", "three"] {
-        s.call("capture", link(words)).await;
-    }
-    sets(&head, "bot:gamma", json!({"thought_body_cap": "900"})).await;
-    stays(&story, &head, "rename_entity", out, "RoomFull").await;
 }
 
 #[tokio::test]

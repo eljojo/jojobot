@@ -81,14 +81,13 @@ impl<'a> Post<'a> {
         self.owner(name).ok_or_else(|| no_reader(name))
     }
 
-    /// **Whether the name `to` would give what `from` was left other readers.** A bot that
-    /// becomes a person counts with mail or without: its run would hold a person's box.
+    /// **Whether the name `to` would give what `from` was left other readers.** A bot stays a bot,
+    /// with mail or without: the key of its run would open what it became.
     pub fn changes_readers(&self, from: &EntityId, to: &EntityId) -> bool {
         let now = self.claims.canonical_handle(from.as_str());
-        let persons = Some(EntityKind::PERSON);
         now.is_some_and(|now| {
-            let made = now.kind() == Some(EntityKind::BOT) && to.kind() == persons;
-            now.kind() != to.kind() && (made || self.keeps_anything(&now))
+            let bot = now.kind() == Some(EntityKind::BOT);
+            now.kind() != to.kind() && (bot || self.keeps_anything(&now))
         })
     }
 

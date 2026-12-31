@@ -128,10 +128,17 @@ impl Turn<'_> {
                 "MergeWouldChangeWhoMayReadMail",
                 "MailboxRenameWouldChangeWhoMayRead",
             );
-            let say = format!(
-                "Who may read mail goes by kind: a person's mail is private, and a bot's mail is \
-                 for that bot. Keep '{from}' in its kind, or leave it as it is"
-            );
+            let say = if from.kind() == Some(EntityKind::BOT) {
+                format!(
+                    "'{from}' is a bot, and a bot stays a bot. To have something else in its \
+                     place, archive '{from}', then add the thing with add_entity"
+                )
+            } else {
+                format!(
+                    "Who may read mail goes by kind: a person's mail is private, and a bot's mail \
+                     is for that bot. Keep '{from}' in its kind, or leave it as it is"
+                )
+            };
             return Err(act.refuse(codes.0, codes.1, say).into());
         }
         let operator = settings.and_then(|record| chart.held_by(record).remove(memory::OPERATOR));
