@@ -319,9 +319,9 @@ pub struct FactPatch {
     /// offered.
     pub borrow: bool,
     /// **The keys of [`FactPatch::fields`] that are labels a verb put on a record it
-    /// generated itself** (a settings record, a review mark). They stay on the
-    /// claim and never reach the thing, as `derived` keys do, and a decision on
-    /// the verb route does not take them for keys a caller sent.
+    /// generated itself** (a settings record, a review mark, the copy a restore
+    /// makes). They stay on the claim and never reach the thing, as `derived` keys
+    /// do, and a decision on the verb route does not take them for keys a caller sent.
     pub verb_labels: std::collections::BTreeSet<String>,
 }
 

@@ -179,23 +179,17 @@ pub(super) fn edge_named(state: &State, edge: &Edge) -> Result<(String, ObjectId
 /// **A key jojobot writes itself is not a caller's to send**, and neither is the end of a need
 /// that a read works out from the other end.
 pub(super) fn refuses_a_key_of_ours(said: &FactPatch) -> Option<MemoryError> {
-    let sent = said
-        .fields
-        .keys()
-        .filter(|key| !said.verb_labels.contains(*key));
-    if let Some(key) = server_written_key(sent, &said.derived) {
+    let sent = || (said.fields.keys()).filter(|key| !said.verb_labels.contains(*key));
+    if let Some(key) = server_written_key(sent(), &said.derived) {
         return Some(server_written_error(&key));
     }
     let (needed_by, depends_on) = (memory::readiness::NEEDED_BY, memory::readiness::DEPENDS_ON);
-    said.fields
-        .keys()
-        .any(|key| key.trim() == needed_by)
-        .then(|| {
-            MemoryError::InvalidFact(format!(
-                "{needed_by} is read from {depends_on} and not written: write {depends_on} on the \
+    sent().any(|key| key.trim() == needed_by).then(|| {
+        MemoryError::InvalidFact(format!(
+            "{needed_by} is read from {depends_on} and not written: write {depends_on} on the \
              thing that needs this one. Release 10 takes this end."
-            ))
-        })
+        ))
+    })
 }
 
 #[cfg(test)]

@@ -157,6 +157,8 @@ fn restored_record(then: &Fact, day: Date) -> FactPatch {
         then.address().to_string(),
     );
     new.derived_from = Some(then.address());
+    // The keys were written once, by who may write them, and on the copy they label it.
+    new.verb_labels = new.fields.keys().cloned().collect();
     new
 }
 

@@ -133,6 +133,7 @@ impl Rules<'_> {
         let sent = memory::writes_of(&laid.patch, before);
         let sent: Fields = (sent.into_iter())
             .filter(|(key, _)| !laid.patch.derived.contains(key))
+            .filter(|(key, _)| !laid.patch.verb_labels.contains(key))
             .map(|(key, value)| (key, value.unwrap_or_default()))
             .collect();
         // A new claim is judged by what it names itself, and an edit by what the thing ends with: a
