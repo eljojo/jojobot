@@ -80,12 +80,6 @@ impl<'a> Post<'a> {
         self.owner(name).ok_or_else(|| no_reader(name))
     }
 
-    /// Whether any mail was ever left for this one.
-    pub fn has_mail(&self, name: &EntityId) -> bool {
-        self.owner(name)
-            .is_some_and(|owner| !self.mail_of(owner).is_empty())
-    }
-
     /// **Whether the name `to` would give what `from` was left other readers.** A bot that
     /// becomes a person counts with mail or without: its run would hold a person's box.
     pub fn changes_readers(&self, from: &EntityId, to: &EntityId) -> bool {
