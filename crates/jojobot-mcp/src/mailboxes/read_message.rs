@@ -116,8 +116,11 @@ impl Jojobot {
             }
             self.renew_role_claims_after_answer(Some(&caller));
         }
+        let bot = caller.bot.clone();
         match self
-            .on_mail(&caller, move |post, at| post.read_one(&id, at))
+            .on_mail(&caller, move |post, at| {
+                post.bot(&bot).and_then(|_| post.read_one(&id, at))
+            })
             .await
         {
             Ok(delivered) => {
