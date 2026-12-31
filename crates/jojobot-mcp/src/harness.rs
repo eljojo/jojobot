@@ -767,10 +767,12 @@ struct ActsBeforeTheRead {
 #[async_trait::async_trait]
 impl jojobot_domain::log::projection::Keeper for ActsBeforeTheRead {
     fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
-        let ahead = self.ahead.lock().expect("the work ahead").take();
-        if let Some(ahead) = ahead {
+        // Held while the work runs, so a read beside this one waits for what the work wrote.
+        let mut held = self.ahead.lock().expect("the work ahead");
+        if let Some(ahead) = held.take() {
             ahead();
         }
+        drop(held);
         self.inner.now()
     }
 
