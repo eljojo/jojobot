@@ -31,35 +31,40 @@ async fn told(session: &Session, tool: &str, args: Value) -> Value {
     answer
 }
 
-/// A bot nobody ever wrote to that has become a person: the key its run holds
-/// then names that person. The person's mail is still nobody's to read
-/// through a key.
+/// A bot nobody ever wrote to becomes a thing, and the thing is merged into the operator. The key
+/// its run holds then names the operator, whose new mail is still nobody's to take through a key.
 #[tokio::test]
 async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:kappa", "Kappa").await;
+    s.add("bot:sigma", "Sigma").await;
+    s.add("person:marge", "Marge").await;
+    the_operator_is(&s, "person:marge").await;
+    let id = s.post("person:marge", "the figure", FIGURE).await;
     let kappa = story.as_bot("bot:kappa").await;
     let head = story.as_bot("bot:assistant").await;
-    // A bot is not made a person in one step. It goes by a thing.
-    for (from, to) in [
-        ("bot:kappa", "thing:lambda"),
-        ("thing:lambda", "person:kappa"),
-    ] {
-        head.call("rename_entity", json!({"handle": from, "to": to}))
-            .await;
-    }
-    the_operator_is(&s, "person:kappa").await;
-    let id = s.post("person:kappa", "the figure", FIGURE).await;
-    assert_eq!(story.mail_held_by("person:kappa").await, (1, 0, 0));
+    head.call(
+        "rename_entity",
+        json!({"handle": "bot:kappa", "to": "thing:lambda"}),
+    )
+    .await;
+    head.merge_entities("thing:lambda", "person:marge", "one, twice", None)
+        .await;
+    let untouched = async |tried: &str| {
+        let held = story.mail_held_by("person:marge").await;
+        assert_eq!(held, (1, 0, 0), "after {tried}");
+    };
 
     // ── the count in the status bar, on a call that is about something else ──
     let pinged = told(&kappa, "ping", json!({})).await;
     assert!(pinged["status_bar"]["mail_waiting"].is_null(), "{pinged}");
+    untouched("ping").await;
 
     // ── the poll, by count and by delivery ──────────────────────────────────
     for args in [json!({"counts_only": true}), json!({})] {
         let refused = told(&kappa, "read_mailbox", args).await;
         assert_eq!(refused["status"], "blocked", "{refused}");
+        untouched("read_mailbox").await;
     }
     for (tool, args) in [
         ("read_message", json!({"message_id": id})),
@@ -67,16 +72,13 @@ async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
     ] {
         let refused = told(&kappa, tool, args).await;
         assert_eq!(refused["status"], "blocked", "{tool}: {refused}");
+        untouched(tool).await;
     }
-    told(
-        &kappa,
-        "search",
-        json!({"query": "secret figure", "include_mail": true}),
-    )
-    .await;
+    let asked = json!({"query": "secret figure", "include_mail": true});
+    told(&kappa, "search", asked).await;
+    untouched("search").await;
 
     // ── a post hands the sender its waiting mail, and this sender has none to hand
-    s.add("bot:sigma", "Sigma").await;
     let posted = told(
         &kappa,
         "post_message",
@@ -85,11 +87,9 @@ async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
     .await;
     assert!(posted.get("your_mail").is_none(), "{posted}");
     assert!(posted["sender_mail_waiting_at_send"].is_null(), "{posted}");
-
-    assert_eq!(story.mail_held_by("person:kappa").await, (1, 0, 0));
+    untouched("post_message").await;
 }
 
-/// A bot is not made a person, with mail or without it.
 #[tokio::test]
 async fn a_bot_that_never_had_mail_is_not_renamed_into_a_person() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
@@ -120,6 +120,64 @@ async fn a_bot_that_never_had_mail_is_not_merged_into_a_person() {
     let said = refused.json();
     assert_eq!(
         said["refusal_code"], "MergeWouldChangeWhoMayReadMail",
+        "{said}"
+    );
+}
+
+/// A row that cannot be read is mail too. Who it is for goes by the kind of its owner.
+#[tokio::test]
+async fn a_person_with_only_an_unreadable_row_is_not_renamed_into_a_bot() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:lenny", "Lenny").await;
+    story.mail_is_unreadable_in("person:lenny", "4212").await;
+    let head = story.as_bot("bot:assistant").await;
+
+    let rename = json!({"handle": "person:lenny", "to": "bot:lambda"});
+    let refused = head.refused("rename_entity", rename).await;
+
+    let said = refused.json();
+    assert_eq!(
+        said["refusal_code"], "MailboxRenameWouldChangeWhoMayRead",
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_person_with_only_an_unreadable_row_is_not_merged_into_a_bot() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:lenny", "Lenny").await;
+    s.add("bot:kappa", "Kappa").await;
+    story.mail_is_unreadable_in("person:lenny", "4212").await;
+    let head = story.as_bot("bot:assistant").await;
+
+    let merge = json!({"duplicate": "person:lenny", "survivor": "bot:kappa",
+                       "reason": "entered twice"});
+    let refused = head.refused("merge_entities", merge).await;
+
+    let said = refused.json();
+    assert_eq!(
+        said["refusal_code"], "MergeWouldChangeWhoMayReadMail",
+        "{said}"
+    );
+}
+
+/// An older build let a bot with mail become a thing, and the thing keeps that mail.
+#[tokio::test]
+async fn a_thing_that_keeps_the_mail_of_a_bot_is_not_renamed_into_a_person() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:kappa", "Kappa").await;
+    s.post("bot:kappa", "the figure", FIGURE).await;
+    story
+        .rename_past_the_guard("bot:kappa", "thing:lambda")
+        .await;
+    let head = story.as_bot("bot:assistant").await;
+
+    let rename = json!({"handle": "thing:lambda", "to": "person:kappa"});
+    let refused = head.refused("rename_entity", rename).await;
+
+    let said = refused.json();
+    assert_eq!(
+        said["refusal_code"], "MailboxRenameWouldChangeWhoMayRead",
         "{said}"
     );
 }
