@@ -91,3 +91,40 @@ async fn a_read_of_its_own_message_takes_none_from_a_box_that_became_a_persons()
     assert!(!answer.contains(NEEDLE), "{answer}");
     assert_eq!(mail_of(&jojobot).counts("person:theta").new, 1, "{answer}");
 }
+
+/// Whether the status bar of a caller tells of waiting mail.
+fn tells_of_mail(jojobot: &crate::Jojobot, asking: &crate::caller::Caller) -> bool {
+    let bar = jojobot.status_bar(asking);
+    bar.iter()
+        .any(|layer| layer.body.get("mail_waiting").is_some())
+}
+
+/// The caller of a call is read once. Its box is a person's by the time the answer is built.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_status_bar_counts_none_of_a_box_that_became_a_persons() {
+    let (jojobot, world) = mailbox_world();
+    let theta = owning(&jojobot, "theta").await;
+    send(&jojobot, "theta", "epsilon", NEEDLE).await;
+    let asking = jojobot.caller(Some(&theta)).unwrap().unwrap();
+    assert!(tells_of_mail(&jojobot, &asking), "the bot is told of it");
+
+    world.rename_past_the_guard("bot:theta", "person:theta");
+
+    assert!(!tells_of_mail(&jojobot, &asking));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_count_of_a_box_that_became_a_persons_counts_none_of_their_mail() {
+    let (jojobot, world) = mailbox_world();
+    let theta = owning(&jojobot, "theta").await;
+    send(&jojobot, "theta", "epsilon", NEEDLE).await;
+    // The first read says who asks, and the second one counts.
+    let racing = handler_on(&world.racing_ahead_of_a_state_read(2, |world| {
+        world.rename_past_the_guard("bot:theta", "person:theta");
+    }));
+
+    let args = json!({"sid": theta, "counts_only": true});
+    let answer = said(&racing, "read_mailbox", args).await;
+
+    assert!(!answer.contains("\"new\":1"), "{answer}");
+}

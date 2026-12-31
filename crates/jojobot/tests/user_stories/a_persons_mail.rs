@@ -69,6 +69,10 @@ async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
     for (tool, args) in [
         ("read_message", json!({"message_id": id})),
         ("mark_processed", json!({"message_id": id})),
+        (
+            "mark_processed",
+            json!({"message_id": id, "quarantine": "not for me"}),
+        ),
     ] {
         let refused = told(&kappa, tool, args).await;
         assert_eq!(refused["status"], "blocked", "{tool}: {refused}");
