@@ -491,6 +491,38 @@ impl Served {
         on_a_runtime(self.harness.submit_events(vec![event]));
     }
 
+    /// **A new handle that the guard refuses**, as an old log can hold it: the object takes the
+    /// kind of the new handle, the old handle is retired and the new one bound.
+    pub(crate) fn rename_past_the_guard(&self, from: &str, to: &str) {
+        use jojobot_domain::log::claims::ClaimEvent;
+        use jojobot_domain::log::claims::import::live;
+
+        let (object, mut body) = self.harness.read_claims(|state| {
+            let object = state.wearer_of(from).expect("it is there").clone();
+            let body = state.object(&object).expect("its row").clone();
+            (object, body)
+        });
+        body.kind.0 = to.split_once(':').expect("a handle").0.into();
+        let at = jiff::Timestamp::now();
+        let events = [
+            ClaimEvent::ObjectRevised {
+                object: object.clone(),
+                body,
+            },
+            ClaimEvent::AddressRetired {
+                object: object.clone(),
+                address: from.to_string(),
+                day: at.to_zoned(jiff::tz::TimeZone::UTC).date(),
+            },
+            ClaimEvent::AddressBound {
+                object,
+                address: to.to_string(),
+            },
+        ];
+        let events = events.map(|event| live(event, at, None)).into();
+        on_a_runtime(self.harness.submit_events(events));
+    }
+
     /// **This world with `ahead` done just before the next verb's write reads the State**, as
     /// another session writing between what a verb checked and what its write reads. A case
     /// that uses it runs on a runtime of more than one thread.

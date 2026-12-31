@@ -1,5 +1,5 @@
 //! **A bot's run takes and closes mail of a bot's box only, as the box is when the write reads
-//! it.** Each case merges the bot into the operator after the verb's first check, and before the
+//! it.** Each case changes who the box belongs to after the verb's first check, and before the
 //! write reads the State.
 
 use crate::harness::*;
@@ -72,4 +72,22 @@ async fn a_bot_merged_into_a_person_quarantines_none_of_their_mail() {
     let answer = said(&racing, "mark_processed", args).await;
 
     assert_eq!(mail_of(&jojobot).counts("person:lenny").new, 1, "{answer}");
+}
+
+/// The box of the caller is a person's by the time its own message is taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_of_its_own_message_takes_none_from_a_box_that_became_a_persons() {
+    let (jojobot, world) = mailbox_world();
+    let theta = owning(&jojobot, "theta").await;
+    send(&jojobot, "theta", "epsilon", NEEDLE).await;
+    let id = left_for(&jojobot, "bot:theta");
+    let racing = handler_on(&world.racing_ahead_of_the_next_read(|world| {
+        world.rename_past_the_guard("bot:theta", "person:theta");
+    }));
+
+    let args = json!({"sid": theta, "message_id": id.0});
+    let answer = said(&racing, "read_message", args).await;
+
+    assert!(!answer.contains(NEEDLE), "{answer}");
+    assert_eq!(mail_of(&jojobot).counts("person:theta").new, 1, "{answer}");
 }
