@@ -110,6 +110,7 @@ async fn a_poll_tells_a_bot_merged_into_a_person_no_count_of_their_mail() {
 
         let told: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
         assert_ne!(told["counts"]["new"], 1, "look {nth}: {answer}");
+        assert!(!answer.contains("not held"), "look {nth}: {answer}");
         landed_late |= told["counts"]["new"] == 0;
         assert_eq!(mail_of(&jojobot).counts("person:lenny").new, 1, "{answer}");
     }
