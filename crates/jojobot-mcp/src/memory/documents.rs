@@ -15,6 +15,7 @@ use jiff::civil::Date;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::{self, State, turn::Turn};
 use jojobot_domain::memory::FactId;
+use jojobot_domain::memory::Writer;
 use jojobot_domain::memory::document;
 use jojobot_domain::memory::order;
 
@@ -145,7 +146,8 @@ fn restored_record(then: &Fact, day: Date) -> FactPatch {
     new.fields.remove(document::CONTINUES);
     // A key jojobot writes belongs to the record it was written on, and a write of it is refused.
     new.fields.retain(|key, _| {
-        jojobot_domain::memory::writer_of(key) != Some(jojobot_domain::memory::Writer::Jojobot)
+        let writer = jojobot_domain::memory::writer_of(key);
+        !matches!(writer, Some(Writer::Jojobot | Writer::Due))
     });
     // **The copy says which version it reproduces**, and a copy of a copy says
     // the version it was asked to reproduce, so the mark is set after the

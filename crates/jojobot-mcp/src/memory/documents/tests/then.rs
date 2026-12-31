@@ -78,20 +78,26 @@ async fn an_offset_past_the_last_section_is_clamped_and_the_clamped_number_is_na
     assert_eq!(past["markdown"], "", "{past}");
 }
 
-/// **A section that was archived with a reason comes back**, and its new record does not carry the
-/// reason.
+/// **A section comes back with its own keys and none that jojobot wrote on its record**: the reason
+/// it was archived for, and the day its document falls due.
 #[tokio::test]
-async fn a_section_archived_with_a_reason_is_restored() {
+async fn a_section_that_jojobot_wrote_keys_on_is_restored() {
     let jojobot = handler();
     put_ok(&jojobot, "document:alpha", "# One\n\nfirst\n").await;
     let one = address_of(&jojobot, "document:alpha", "# One").await;
+    let edit = async |change| {
+        let args = with_args(update_args(&one), change);
+        jojobot.call("update_fact", args).await.expect("an edit");
+    };
+    edit(json!({"sets": {"runs_out": "2027-03-01"}})).await;
     let then = jiff::Timestamp::now().to_string();
-    let change = json!({"status": "archived", "details": "gone"});
-    let archive = with_args(update_args(&one), change);
-    jojobot
-        .call("update_fact", archive)
-        .await
-        .expect("archived");
+    edit(json!({"status": "archived", "details": "gone"})).await;
+    let held = records(&jojobot, "document:alpha").await;
+    let wrote = |held: &serde_json::Value| {
+        let holds = |key| !held["fields"][key].is_null() || !held["sets"][key].is_null();
+        ["archive_reason", "due_on"].map(holds)
+    };
+    assert_eq!(wrote(&held[0]), [true, true], "{held:?}");
 
     let back = json!({"document": "document:alpha", "restore_to": then, "sid": TEST_SID});
     let done = json_of(&put(&jojobot, back).await);
@@ -101,5 +107,6 @@ async fn a_section_archived_with_a_reason_is_restored() {
     let copy = held.iter().find(|held| held["address"] == *copy);
     let copy = copy.unwrap_or_else(|| panic!("the section comes back: {done}"));
     assert_eq!(copy["status"], "active", "{copy}");
-    assert!(copy["fields"].get("archive_reason").is_none(), "{copy}");
+    assert_eq!(copy["fields"]["runs_out"], "2027-03-01", "{copy}");
+    assert_eq!(wrote(copy), [false, false], "{copy}");
 }
