@@ -531,22 +531,12 @@ impl Served {
         ahead: impl FnOnce(&Served) + Send + 'static,
     ) -> Served {
         let world = self.clone();
-        self.over(|inner| ActsBeforeTheRead::at(1, inner, move || ahead(&world)))
-    }
-
-    /// **This world with `ahead` done just before the read of the State that is `nth` from
-    /// now**, counted over the read port: a verb reads who asks before it reads what it answers.
-    pub(crate) fn racing_ahead_of_a_state_read(
-        &self,
-        nth: usize,
-        ahead: impl FnOnce(&Served) + Send + 'static,
-    ) -> Served {
-        let world = self.clone();
-        let port = ActsBeforeTheRead::at(nth, self.harness.port(), move || ahead(&world));
-        Served {
-            reads: jojobot_domain::log::claims::Reads::new(port),
-            ..self.clone()
-        }
+        self.over(|inner| {
+            Arc::new(ActsBeforeTheRead {
+                inner,
+                ahead: std::sync::Mutex::new(Some(Box::new(move || ahead(&world)))),
+            })
+        })
     }
 
     /// **Keys on a thing that no verb would write**, staged as one claim of the thing with a
@@ -712,36 +702,16 @@ pub(crate) fn staged_fields_events(
     events
 }
 
-/// **A port that runs a piece of work before one read of the State through it.**
+/// **A port that runs a piece of work before the first read of the State through it.**
 struct ActsBeforeTheRead {
     inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
-    ahead: std::sync::Mutex<Ahead>,
-}
-
-/// How many reads are left until the work runs, and the work.
-type Ahead = (usize, Option<Box<dyn FnOnce() + Send>>);
-
-impl ActsBeforeTheRead {
-    fn at(
-        nth: usize,
-        inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
-        ahead: impl FnOnce() + Send + 'static,
-    ) -> Arc<dyn jojobot_domain::log::projection::Keeper> {
-        Arc::new(ActsBeforeTheRead {
-            inner,
-            ahead: std::sync::Mutex::new((nth, Some(Box::new(ahead)))),
-        })
-    }
+    ahead: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[async_trait::async_trait]
 impl jojobot_domain::log::projection::Keeper for ActsBeforeTheRead {
     fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
-        let ahead = {
-            let mut held = self.ahead.lock().expect("the work ahead");
-            held.0 = held.0.saturating_sub(1);
-            if held.0 == 0 { held.1.take() } else { None }
-        };
+        let ahead = self.ahead.lock().expect("the work ahead").take();
         if let Some(ahead) = ahead {
             ahead();
         }
