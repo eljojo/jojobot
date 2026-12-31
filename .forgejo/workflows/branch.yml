@@ -42,6 +42,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # The binary cache can answer with a hash that disagrees with what a runner
+  # remembers of the entry; fallback builds the path on the runner instead of
+  # failing the job before its first test.
+  NIX_CONFIG: fallback = true
   BAR_BOUNDARY_LEFT: ${{ forgejo.event.inputs.job == 'report' && 'rooms, history-eligible slow tests, year' || forgejo.event.inputs.job == 'rooms' && 'report tests, year' || 'history-eligible slow tests, year' }}
   BAR_CI_BASE: ${{ forgejo.event.before }}
   SIZE_BASE: origin/main

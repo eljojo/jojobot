@@ -51,6 +51,10 @@ concurrency:
 # The checkout path every job of one run shows to its command. The run's id
 # makes it the same in every job and different between two runs on one host.
 env:
+  # The binary cache can answer with a hash that disagrees with what a runner
+  # remembers of the entry; fallback builds the path on the runner instead of
+  # failing the job before its first test.
+  NIX_CONFIG: fallback = true
   BAR_CI_BASE: ${{ forgejo.event.pull_request.base.sha }}
   # Dispatch QA is on the deploy-9 release line; the diff exemption above
   # has no dispatch base and therefore never applies to a full dispatch.
