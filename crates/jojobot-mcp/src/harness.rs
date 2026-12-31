@@ -491,6 +491,22 @@ impl Served {
         on_a_runtime(self.harness.submit_events(vec![event]));
     }
 
+    /// **This world with `ahead` done just before the next verb's write reads the State**, as
+    /// another session writing between what a verb checked and what its write reads. A case
+    /// that uses it runs on a runtime of more than one thread.
+    pub(crate) fn racing_ahead_of_the_next_read(
+        &self,
+        ahead: impl FnOnce(&Served) + Send + 'static,
+    ) -> Served {
+        let world = self.clone();
+        self.over(|inner| {
+            Arc::new(ActsBeforeTheRead {
+                inner,
+                ahead: std::sync::Mutex::new(Some(Box::new(move || ahead(&world)))),
+            })
+        })
+    }
+
     /// **Keys on a thing that no verb would write**, staged as one claim of the thing with a
     /// write of each key, the way the fake store staged them. The
     /// claim is an inference, so a case about the keys is not also a case about who may edit
@@ -652,6 +668,38 @@ pub(crate) fn staged_fields_events(
         ));
     }
     events
+}
+
+/// **A port that runs a piece of work before the first read of the State through it.**
+struct ActsBeforeTheRead {
+    inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
+    ahead: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::projection::Keeper for ActsBeforeTheRead {
+    fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
+        let ahead = self.ahead.lock().expect("the work ahead").take();
+        if let Some(ahead) = ahead {
+            ahead();
+        }
+        self.inner.now()
+    }
+
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
+    }
+
+    async fn submit(
+        &self,
+        members: Vec<jojobot_domain::log::projection::Member>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.submit(members, at).await
+    }
 }
 
 /// **A port that runs a piece of work ahead of the first work queued on it.**

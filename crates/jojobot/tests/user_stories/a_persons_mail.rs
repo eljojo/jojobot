@@ -31,8 +31,8 @@ async fn told(session: &Session, tool: &str, args: Value) -> Value {
     answer
 }
 
-/// A bot nobody ever wrote to can be renamed to a person, and the key its run
-/// holds then names that person. The person's mail is still nobody's to read
+/// A bot nobody ever wrote to that has become a person: the key its run holds
+/// then names that person. The person's mail is still nobody's to read
 /// through a key.
 #[tokio::test]
 async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
@@ -40,11 +40,14 @@ async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
     s.add("bot:kappa", "Kappa").await;
     let kappa = story.as_bot("bot:kappa").await;
     let head = story.as_bot("bot:assistant").await;
-    head.call(
-        "rename_entity",
-        json!({"handle": "bot:kappa", "to": "person:kappa"}),
-    )
-    .await;
+    // A bot is not made a person in one step. It goes by a thing.
+    for (from, to) in [
+        ("bot:kappa", "thing:lambda"),
+        ("thing:lambda", "person:kappa"),
+    ] {
+        head.call("rename_entity", json!({"handle": from, "to": to}))
+            .await;
+    }
     the_operator_is(&s, "person:kappa").await;
     let id = s.post("person:kappa", "the figure", FIGURE).await;
     assert_eq!(story.mail_held_by("person:kappa").await, (1, 0, 0));
@@ -84,6 +87,41 @@ async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
     assert!(posted["sender_mail_waiting_at_send"].is_null(), "{posted}");
 
     assert_eq!(story.mail_held_by("person:kappa").await, (1, 0, 0));
+}
+
+/// A bot is not made a person, with mail or without it.
+#[tokio::test]
+async fn a_bot_that_never_had_mail_is_not_renamed_into_a_person() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:kappa", "Kappa").await;
+    let head = story.as_bot("bot:assistant").await;
+
+    let rename = json!({"handle": "bot:kappa", "to": "person:kappa"});
+    let refused = head.refused("rename_entity", rename).await;
+
+    let said = refused.json();
+    assert_eq!(
+        said["refusal_code"], "MailboxRenameWouldChangeWhoMayRead",
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_bot_that_never_had_mail_is_not_merged_into_a_person() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:kappa", "Kappa").await;
+    s.add("person:marge", "Marge").await;
+    let head = story.as_bot("bot:assistant").await;
+
+    let merge = json!({"duplicate": "bot:kappa", "survivor": "person:marge",
+                       "reason": "entered twice"});
+    let refused = head.refused("merge_entities", merge).await;
+
+    let said = refused.json();
+    assert_eq!(
+        said["refusal_code"], "MergeWouldChangeWhoMayReadMail",
+        "{said}"
+    );
 }
 
 #[tokio::test]

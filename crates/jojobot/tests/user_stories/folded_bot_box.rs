@@ -312,7 +312,8 @@ async fn a_bot_does_not_list_what_was_sent_by_a_person_folded_into_it() {
         head.call("rename_entity", json!({"handle": from, "to": to}))
             .await;
     };
-    rename("bot:lisa", "person:lisa").await;
+    rename("bot:lisa", "thing:lambda").await;
+    rename("thing:lambda", "person:lisa").await;
     head.merge_entities("person:lisa", "person:marge", "one, twice", None)
         .await;
     rename("person:marge", "person:lisa").await;

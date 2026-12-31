@@ -19,6 +19,8 @@ pub mod declined;
 pub mod list_sent;
 pub mod mark_processed;
 #[cfg(test)]
+mod owner_kind_tests;
+#[cfg(test)]
 mod poll_gate_tests;
 pub mod post_message;
 pub mod quote;
