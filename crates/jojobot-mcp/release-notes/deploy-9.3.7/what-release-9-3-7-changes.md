@@ -99,7 +99,8 @@ Bots and roles:
 - A `start_here` with `compacted: true` that is refused for its agent writes nothing. In 9.3.6 the run had already forgotten its lessons, and its journal named the compaction.
 - A wrap code in `resume` beside `compacted: true` and a `sid` changes nothing: the agent is asked for and the role is claimed as without it. In 9.3.6 the code left out both.
 - A run name in `resume` beside `compacted: true` changes nothing, as the text says. In 9.3.6, without a `sid`, the agent was compared with the agent of the run named there. Now it is the agent of the live run.
-- A `start_here` with `compacted: true` for a `bot` that does not exist answers as every other `start_here` does: `refusal_code` is `BootingUnknown`, with the candidates. It was `InvalidArguments`.
+- A `start_here` with `compacted: true` and the `sid` of a run that was quiet for more than a day is refused with `Closed`, and names the call that goes on. In 9.3.6 it told the caller to send the same call again, and that call was refused too.
+- A `start_here` with `compacted: true` and no `sid`, for a `bot` that does not exist, answers as every other `start_here` does: `refusal_code` is `BootingUnknown`, with the candidates. It was `InvalidArguments`.
 - A session key that no longer opens its run gets the reason, also when more than 1,024 keys ended after it.
 
 Mail:
