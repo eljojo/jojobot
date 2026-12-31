@@ -56,6 +56,7 @@ Writing:
 - A `restore_to` sent again with the same `request_id` returns the first receipt and restores nothing. It restored a second time. To restore again, send a new `request_id`.
 - A section that `restore_to` brings back as a new claim keeps its days.
 - A section that `restore_to` brings back no longer carries two notes of jojobot on the old claim: the reason it was archived for (`archive_reason`) and its worked-out due day (`due_on`).
+- A `restore_to` is written whole or not at all. One that a ceiling stops, such as `record_capacity`, writes nothing, so its refusal no longer carries `rewritten`, `recreated`, `archived`, `not_written` and `to_finish`. In 9.3.6 the writes before the stop stayed.
 - A member whose number was taken back can leave its collection. The number stays retired.
 - A `view` that names several owners in `where` finds the work of all of them.
 - `update_entity` on a missing setting target says that the thing is unknown. It wrongly called this a name collision.
@@ -67,6 +68,7 @@ Writing:
 - The room numbers in a size refusal moved a little.
 - Some refusals of `capture`, `recall`, `add_entity`, `update_fact`, `journal`, `search`, `update_entity`, `merge_entities`, `rename_entity`, `set_charter`, `post_message`, `declare_type`, `archive_entity`, `mark_processed`, `read_message`, `amend_journal`, `put_document` and `list_entities` have other words. The way forward is the same.
 - A refusal can carry `candidates`, also as an empty list, `who_may`, or every handle that was tried.
+- Two answers carry one key more: a `Closed` refusal about a run has its `state`, for example `wrapped` or `abandoned`, and a `rename_entity` that makes a document a bot has its `mailbox`.
 - A `journal` call saves its entry and its `working_on` in one save, so a save that fails writes neither. A `working_on` that a rule refuses still leaves the entry.
 - A `mark_processed` that changes nothing writes no line in the chronology of the run.
 - A `capture` warning about a full room or a full record has other words.
@@ -83,7 +85,7 @@ Bots and roles:
 - The settings record cannot be renamed, moved, merged or archived.
 - The person who is the operator cannot be archived, or merged into another person. To put that person away, the head of the instance first names another person as `operator` on `topic:instance`.
 - The chart decides which bot may archive or restore a bot.
-- Only the head of the instance changes who the operator is. Another bot with reports and nobody above it is now refused.
+- Only the head of the instance changes who the operator is. Another bot with reports and nobody above it is now refused. An assistant that no bot reports to, not even an archived one, may now change or clear `operator`. It was refused.
 - A handle that a bot has had is not given to anything else. The bot itself may take it back.
 - `bot:assistant` and `bot:defrag` keep their handles. Their display names stay free.
 - A thing keeps its protection when it gets another kind, is moved or is merged. The refusal names who may do it.

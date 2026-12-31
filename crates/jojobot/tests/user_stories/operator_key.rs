@@ -250,3 +250,43 @@ async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_ch
         .await
         .says("\"operator\":\"person:milhouse\"");
 }
+
+/// **An assistant that no bot reports to is still the head**: it changes the operator and takes
+/// the key off. A bot with no report does neither, nor does one with a report that the assistant
+/// does not answer to, and a refused write changes nothing.
+#[tokio::test]
+async fn an_assistant_with_no_reports_changes_the_operator_and_no_other_bot_does() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    s.add("person:lisa", "Lisa").await;
+    s.add("person:milhouse", "Milhouse").await;
+    for bot in ["marge", "ralph"] {
+        s.add(&format!("bot:{bot}"), bot).await;
+    }
+    s.call("capture", naming("person:lisa")).await;
+    let ralph = story.as_bot("bot:ralph").await;
+    let marge = story.as_bot("bot:marge").await;
+    let assistant = story.as_bot("bot:assistant").await;
+    // The one bot that reports to the assistant of a new instance goes to marge.
+    assistant
+        .call("capture", reporting_to("bot:defrag", "bot:marge"))
+        .await;
+    let bots = s.call("recall", json!({"kind": "bot"})).await;
+    bots.never_says("\"reports_to\":\"bot:assistant\"");
+
+    let changes = [
+        ("person:milhouse", json!("person:milhouse")),
+        ("", json!(null)),
+    ];
+    for (to, held) in changes {
+        let before = story.log_events().await;
+        for bot in [&ralph, &marge] {
+            let said = bot.refused("capture", naming(to)).await.json();
+            assert_eq!(said["refusal_code"], "KeyNotYours", "{said}");
+        }
+        assert_eq!(story.log_events().await, before, "{to}");
+        assistant.call("capture", naming(to)).await;
+        let read = s.call("recall", json!({"subject": "topic:instance"})).await;
+        assert_eq!(read.json()["objects"][0]["fields"]["operator"], held);
+    }
+}
