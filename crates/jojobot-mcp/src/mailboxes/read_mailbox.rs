@@ -107,9 +107,8 @@ impl Jojobot {
         self.renew_role_claims_after_answer(Some(&caller));
         let own = self
             .reads
-            .mail(|post| post.bot(&caller.bot).ok().map(|owner| post.count(owner)));
-        let own =
-            own.ok_or_else(|| McpError::internal_error("the bot of this run is not held", None))?;
+            .mail(|post| post.bot(&caller.bot).map(|owner| post.count(owner)))
+            .map_err(crate::answer::lane_error)?;
         if args.counts_only.unwrap_or(false) {
             return Ok(Answer::new(counted_json(&own), Vec::new()));
         }

@@ -73,7 +73,8 @@ impl<'a> Post<'a> {
     /// **A bot's box as it stands now**: a key names whoever its bot has become.
     pub fn bot(&self, name: &EntityId) -> Result<&'a ObjectId, MemoryError> {
         let owner = self.owner(name).filter(|one| self.is(one, EntityKind::BOT));
-        owner.ok_or_else(|| no_reader(name))
+        let say = format!("'{name}' does not name a bot now, and a run takes only a bot's mail");
+        owner.ok_or_else(|| decline("NoReader", name, say).into())
     }
 
     fn whose(&self, name: &EntityId) -> Result<&'a ObjectId, MemoryError> {
