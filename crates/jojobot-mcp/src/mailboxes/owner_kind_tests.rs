@@ -46,6 +46,7 @@ async fn a_take_by_a_bot_merged_into_a_person_takes_none_of_their_mail() {
 
     assert!(!answer.contains(NEEDLE), "{answer}");
     assert_eq!(mail_of(&jojobot).counts("person:lenny").new, 1, "{answer}");
+    assert!(!answer.contains("nobody"), "{answer}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -59,6 +60,7 @@ async fn a_bot_merged_into_a_person_finishes_none_of_their_mail() {
     let answer = said(&racing, "mark_processed", args).await;
 
     assert_eq!(mail_of(&jojobot).counts("person:lenny").new, 1, "{answer}");
+    assert!(!answer.contains("nobody"), "{answer}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -72,6 +74,7 @@ async fn a_bot_merged_into_a_person_quarantines_none_of_their_mail() {
     let answer = said(&racing, "mark_processed", args).await;
 
     assert_eq!(mail_of(&jojobot).counts("person:lenny").new, 1, "{answer}");
+    assert!(!answer.contains("nobody"), "{answer}");
 }
 
 /// The box of the caller is a person's by the time its own message is taken.
@@ -127,4 +130,5 @@ async fn a_count_of_a_box_that_became_a_persons_counts_none_of_their_mail() {
     let answer = said(&racing, "read_mailbox", args).await;
 
     assert!(!answer.contains("\"new\":1"), "{answer}");
+    assert!(!answer.contains("not held"), "{answer}");
 }
