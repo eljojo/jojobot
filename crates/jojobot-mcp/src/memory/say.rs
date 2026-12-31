@@ -236,11 +236,12 @@ impl Jojobot {
                  testimony at the moment of the act, and a drop cannot land without one",
             ));
         }
-        // The reserve is for one claim, so a batch does not spend it.
-        new.borrow &= items.len() == 1;
         let ticking = items[0].tick.is_some();
         if let Some(why) = off_a_list(&subject, form, ticking, asked.after.as_deref()) {
             return Err(bad(why));
+        }
+        if form.is_some() {
+            turn.has_room_for(&subject, items.len(), new.borrow)?;
         }
         let keys = self.sends(
             &was,

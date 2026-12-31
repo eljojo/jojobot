@@ -46,7 +46,7 @@ Writing:
 - A resend of a `request_id` that release 9.3.6 left half written is refused, and the refusal names what landed. jojobot keeps a `request_id` for 72 hours, so a later resend can write the whole call again.
 - A retry of a `journal` entry whose focus did not save before the upgrade is refused.
 - A thing is not moved under a thing that sits under it.
-- An `update_fact` that would close a loop of needs in `depends_on` is refused, as a `capture` always was. The refusal shows the loop. Take one of its needs off with `sets_remove`, then send the edit again. A loop that stands already can be taken apart one need at a time.
+- An `update_fact` that adds a need to `depends_on` and would close a loop is refused, as a `capture` always was. The refusal shows the loop. Take one of its needs off with `sets_remove`, then send the edit again. A loop that stands already can be taken apart one need at a time.
 - One write refuses two spellings of one key that differ only in space.
 - A bot that made a thread cannot set its ceilings, also when the thread has no claim of that bot.
 - In `update_fact` with two bad arguments, a bad `stale_after` is named first.
@@ -77,7 +77,7 @@ Writing:
 - `put_document` accepts `@<collection>/<N>/<M>` in one section when another section of the same call has `@<collection>/<N>` alone. It refused the call.
 
 Bots and roles:
-- The instance has one head, at the top of the assistant's `reports_to` chain.
+- The instance has one head, at the top of the assistant's `reports_to` chain. An assistant that reports to nobody is the head, also when no bot reports to it.
 - A merge is refused when the thoughts it brings do not fit the `thought_capacity` or `thought_body_cap` that the merged thing would hold, also when that number comes with the one that is merged away.
 - To merge a bot you need the right to archive it and the bot that stays.
 - The settings record cannot be renamed, moved, merged or archived.
@@ -95,7 +95,7 @@ Bots and roles:
 - A run that lost its role to a run with the operator's code is over for every write: a `capture` of it is refused, as its `journal` was. Start again with `start_here`, then send the words again.
 - A `start_here` that sends a code when nobody is named as the operator is refused with the reason. Start without `challenge` and `code`.
 - A `wrap_session` that cannot release a role of the run writes nothing. The run goes on and holds the role. Send the call again.
-- A run that stated its day at the start is over by that day alone, however many days the clock of the server runs on. Its `journal` and its `wrap_session` land, as its `capture` did. They were refused.
+- A run that stated its day at the start takes writes by that day alone, however many days the clock of the server runs on. Its `journal` and its `wrap_session` land, as its `capture` did. They were refused.
 - A session key that no longer opens its run gets the reason, also when more than 1,024 keys ended after it.
 
 Mail:

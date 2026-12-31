@@ -121,6 +121,26 @@ impl Turn<'_> {
         written_about(&self.now, handle, &self.by)
     }
 
+    /// **Claims that land together fit their thing together, or none lands.** The reserve takes one
+    /// claim into an exactly full thing.
+    pub fn has_room_for(
+        &self,
+        thing: &EntityId,
+        adding: usize,
+        borrow: bool,
+    ) -> Result<(), MemoryError> {
+        let object = self.now.resolve(thing.as_str());
+        let Some(room) = object.and_then(|object| self.now.claim_room(object)) else {
+            return Ok(());
+        };
+        let live = room.live.len();
+        if live + adding <= room.limit || borrow && adding == 1 && live == room.limit {
+            return Ok(());
+        }
+        let held = self.now.all_shown(&room.live);
+        Err(memory::capacity::past_its_ceiling(thing, &room, held, adding, false).into())
+    }
+
     /// The first claim of a thing this change made.
     pub fn first_of_the_made(
         &mut self,

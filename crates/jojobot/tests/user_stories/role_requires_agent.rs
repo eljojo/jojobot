@@ -178,10 +178,20 @@ async fn a_compaction_reported_without_a_key_names_the_agent_too() {
     }
     assert_eq!(story.log_events().await, before);
 
-    let mut named = lost;
+    // Once the run has an agent, a caller that names none is answered for by it.
+    let hosted = json!({"sid": marge.sid(), "bot": "marge", "compacted": true,
+                        "agent": "agent-marge-1"});
+    story.call("start_here", hosted).await;
+    let mut named = lost.clone();
     named["agent"] = json!("agent-marge-1");
-    let (reported, _) = story.call("start_here", named).await;
-    let reported = reported.json();
-    assert_eq!(reported["session"]["run"], marge.run(), "{reported}");
-    assert!(reported["session"]["sid"].is_null(), "{reported}");
+    for asked in [named, lost] {
+        let (reported, _) = story.call("start_here", asked.clone()).await;
+        let reported = reported.json();
+        assert_eq!(
+            reported["session"]["run"],
+            marge.run(),
+            "{asked}: {reported}"
+        );
+        assert!(reported["session"]["sid"].is_null(), "{asked}: {reported}");
+    }
 }

@@ -163,12 +163,7 @@ impl Turn<'_> {
         self.hear(&start)?;
         let board = self.runs.board(&self.now, &owner, self.at, start.day);
         if start.compacted && start.carried.is_none() {
-            let bot = self.now.fields_of(&start.bot)?;
-            let (sent, by_word) = (start.agent.as_deref(), start.word.is_some());
-            if claim_lacks_required_agent(Some(&bot), sent, None, by_word) {
-                return Err(Refused::NeedsAgent(start.bot.slug().to_string()));
-            }
-            return self.reported(&owner, board);
+            return self.reported(&start, &owner, board);
         }
         let reopening = matches!(start.ask, Ask::Reopen(_));
         let role = self.role_asked(&start)?.filter(|_| !reopening);
@@ -257,7 +252,8 @@ impl Turn<'_> {
 
     /// **A caller that lost its key reports the compaction of its bot's one live run.** A name is
     /// not a key, so the report is written and nothing else is: no agent, no role and no voucher.
-    fn reported(&mut self, owner: &ObjectId, board: Board) -> Result<Door, Refused> {
+    /// The agent that hosts the run answers for a caller that names none.
+    fn reported(&mut self, start: &Start, owner: &ObjectId, board: Board) -> Result<Door, Refused> {
         let run = match self.runs.open(owner, self.at)[..] {
             [run] => run.run.clone(),
             ref live => {
@@ -266,6 +262,8 @@ impl Turn<'_> {
                 ));
             }
         };
+        let role = self.role_asked(start)?;
+        self.admits(start, Some(&run), role.as_deref())?;
         self.run = Some(run.clone());
         self.forget_context(&run)?;
         let begun = Begun {

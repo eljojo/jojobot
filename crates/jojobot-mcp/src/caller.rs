@@ -565,27 +565,33 @@ mod tests {
     async fn a_run_that_stated_its_day_still_writes_after_quiet_days_of_the_server() {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
-        let boot = json!({"bot": "gamma", "today": "2026-12-01"});
-        let boot = json_of(&jojobot.call("start_here", boot).await.expect("a boot"));
-        let sid = boot["session"]["sid"].as_str().expect("a key").to_string();
-        let say = async |jojobot: &Jojobot, words: &str| {
-            let said = json!({"subject": "bot:gamma", "content": words, "sid": sid});
-            json_of(&jojobot.call("capture", said).await.expect("an answer"))
-        };
-        assert_eq!(say(&jojobot, "one").await["success"], true);
-        let later = jiff::Timestamp::now()
-            .to_zoned(jiff::tz::TimeZone::UTC)
-            .date();
-        let later = later.checked_add(jiff::Span::new().days(4)).expect("a day");
-        let jojobot = jojobot.on_clock(jojobot_domain::clock::Clock::stating(later));
-        let said = say(&jojobot, "two").await;
-        assert_eq!(said["success"], true, "{said}");
-        for (verb, args) in [
-            ("journal", json!({"entry": "three", "sid": sid})),
-            ("wrap_session", json!({"story": "all of it", "sid": sid})),
-        ] {
-            let said = json_of(&jojobot.call(verb, args).await.expect("an answer"));
-            assert_ne!(said["status"], "blocked", "{verb}: {said}");
+        make_bot(&jojobot, "omega").await;
+        let stated = json!({"bot": "gamma", "today": "2026-12-01"});
+        let mut keys = Vec::new();
+        for boot in [stated, json!({"bot": "omega"})] {
+            let boot = json_of(&jojobot.call("start_here", boot).await.expect("a boot"));
+            let sid = boot["session"]["sid"].as_str().expect("a key").to_string();
+            let said = json!({"subject": "bot:gamma", "content": "one", "sid": sid});
+            let said = jojobot.call("capture", said).await.expect("an answer");
+            assert_eq!(json_of(&said)["success"], true);
+            keys.push(sid);
+        }
+        let later = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC);
+        let later = later.date().checked_add(jiff::Span::new().days(4));
+        let later = jojobot_domain::clock::Clock::stating(later.expect("a day"));
+        let jojobot = jojobot.on_clock(later);
+        for (sid, over) in keys.iter().zip([false, true]) {
+            for (verb, args) in [
+                (
+                    "capture",
+                    json!({"subject": "bot:gamma", "content": "two", "sid": sid}),
+                ),
+                ("journal", json!({"entry": "three", "sid": sid})),
+                ("wrap_session", json!({"story": "all of it", "sid": sid})),
+            ] {
+                let said = json_of(&jojobot.call(verb, args).await.expect("an answer"));
+                assert_eq!(said["status"] == "blocked", over, "{verb}: {said}");
+            }
         }
     }
     use serde_json::json;

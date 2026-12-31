@@ -296,6 +296,8 @@ async fn what_the_release_before_let_through_still_lands() {
     let recalled = json!({"subject": "rhythm:gamma"});
     let held = s.call("recall", recalled).await.json();
     assert_eq!(held["objects"][0]["fields"]["cadence_days"], "7", "{held}");
+    let sent = json!({"address": note, "sets": {"cadence_days": "weekly"}});
+    stays(&story, &s, "update_fact", sent, "BreaksType").await;
 
     let ceilings = ["rule_seats", "thought_capacity", "thought_body_cap"];
     let delta = story.as_bot("bot:delta").await;
@@ -322,15 +324,26 @@ async fn a_batch_does_not_borrow_past_a_record_ceiling() {
     let (story, s) = world(&[]).await;
     let head = story.as_bot("bot:assistant").await;
     s.add("list:kappa", "Kappa").await;
-    sets(&head, "list:kappa", json!({"record_capacity": "3"})).await;
+    sets(&head, "list:kappa", json!({"record_capacity": "4"})).await;
     s.fact("list:kappa", "tent").await;
-    let two = json!({"subject": "list:kappa", "entries": ["stove", "kettle"], "borrow": true});
-    let before = story.log_events().await;
-    s.refused("capture", two).await.says("nothing was written");
-    assert_eq!(story.log_events().await, before);
-    s.fact("list:kappa", "stove").await;
-    let one = json!({"subject": "list:kappa", "content": "kettle", "borrow": true});
-    s.call("capture", one).await;
+    let batch = |entries: &[&str], borrow: bool| json!({"subject": "list:kappa", "entries": entries, "borrow": borrow});
+    let three = ["stove", "kettle", "lantern"];
+    for borrow in [false, true] {
+        let past = batch(&three, borrow);
+        stays(&story, &s, "capture", past.clone(), "OverCapacity").await;
+        let said = s.refused("capture", past).await.json();
+        assert_eq!(
+            said["records"].as_array().map(Vec::len),
+            Some(2),
+            "what it holds rides along: {said}"
+        );
+    }
+    s.call("capture", batch(&three[..2], true)).await;
+    let full = batch(&three[2..], false);
+    stays(&story, &s, "capture", full, "OverCapacity").await;
+    s.call("capture", batch(&three[2..], true)).await;
+    let over = json!({"subject": "list:kappa", "content": "rope", "borrow": true});
+    stays(&story, &s, "capture", over, "OverCapacity").await;
 }
 
 /// **No merge goes past a ceiling**: not the one that the thing that stays had, nor the one it has
@@ -435,7 +448,10 @@ async fn nobody_puts_the_operator_away() {
         let code = "ArchiveWouldUnseatTheOperator";
         stays(&story, by, "archive_entity", away, code).await;
     }
-    // A new handle of a person stays open.
+    // Another person is put away, and a new handle of the operator stays open.
+    s.add("person:bart", "Bart").await;
+    let away = json!({"handle": "person:bart", "reason": "a mistaken write"});
+    s.call("archive_entity", away).await;
     s.call("rename_entity", renaming("person:lisa", "person:marge"))
         .await;
 }
