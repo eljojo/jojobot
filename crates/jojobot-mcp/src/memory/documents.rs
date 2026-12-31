@@ -143,6 +143,10 @@ fn restored_record(then: &Fact, day: Date) -> FactPatch {
     new.attributes = then.attributes.clone();
     new.fields = then.fields.clone();
     new.fields.remove(document::CONTINUES);
+    // A key jojobot writes belongs to the record it was written on, and a write of it is refused.
+    new.fields.retain(|key, _| {
+        jojobot_domain::memory::writer_of(key) != Some(jojobot_domain::memory::Writer::Jojobot)
+    });
     // **The copy says which version it reproduces**, and a copy of a copy says
     // the version it was asked to reproduce, so the mark is set after the
     // fields are taken from the section.
