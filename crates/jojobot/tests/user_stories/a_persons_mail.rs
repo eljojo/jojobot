@@ -67,6 +67,7 @@ async fn a_key_whose_bot_is_no_bot_now_is_refused_by_every_verb() {
     s.add("person:marge", "Marge").await;
     the_operator_is(&s, "person:marge").await;
     let letter = s.post("person:marge", "the figure", FIGURE).await;
+    s.fact("person:marge", "keeps a semaphore").await;
     let kappa = story.as_bot("bot:kappa").await;
     kappa.journal("tends the kiln").await;
     story
@@ -83,7 +84,10 @@ async fn a_key_whose_bot_is_no_bot_now_is_refused_by_every_verb() {
         }
         let calls = verbs.iter().map(|verb| (verb.as_str(), enough_for(verb, &letter)));
         for (verb, args) in calls.chain([("start_here", json!({"compacted": true}))]) {
+            let before = story.log_events().await;
             let answer = told(&kappa, verb, args.clone()).await;
+            assert_eq!(story.log_events().await, before, "{verb} wrote");
+            assert!(!answer.to_string().contains("semaphore"), "{verb}: {answer}");
             // These two are the way back to a key, so they answer whoever asks, as nobody.
             if ["ping", "start_here"].contains(&verb) && args == json!({}) {
                 assert_eq!(answer["carried_session"], "gone", "{verb}: {answer}");
