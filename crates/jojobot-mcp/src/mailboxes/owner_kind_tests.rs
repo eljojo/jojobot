@@ -94,3 +94,36 @@ async fn a_read_of_its_own_message_takes_none_from_a_box_that_became_a_persons()
     assert!(!answer.contains(NEEDLE), "{answer}");
     assert_eq!(mail_of(&jojobot).counts("person:theta").new, 1, "{answer}");
 }
+
+/// A poll counts a bot's mail only, at whatever look of its verb the bot is merged.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_poll_tells_a_bot_merged_into_a_person_no_count_of_their_mail() {
+    let mut landed_late = false;
+    for nth in 0..12 {
+        let (jojobot, world, theta, _) = theta_and_the_operator().await;
+        let racing = handler_on(&world.racing_ahead_of_look(nth, |world| {
+            world.merge_past_the_guard("bot:theta", "person:lenny");
+        }));
+
+        let args = json!({"sid": theta, "counts_only": true});
+        let answer = said(&racing, "read_mailbox", args).await;
+
+        let told: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
+        assert_ne!(told["counts"]["new"], 1, "look {nth}: {answer}");
+        landed_late |= told["counts"]["new"] == 0;
+        assert_eq!(mail_of(&jojobot).counts("person:lenny").new, 1, "{answer}");
+    }
+    assert!(landed_late, "no merge came after the count");
+}
+
+/// The status bar asks for the mail of the bot it knew when the call began.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_status_bar_counts_no_mail_of_a_person_the_bot_was_merged_into() {
+    let (jojobot, world, ..) = theta_and_the_operator().await;
+    world.merge_past_the_guard("bot:theta", "person:lenny");
+
+    let counted = jojobot.own_mail_counts(&jojobot_domain::memory::EntityId("bot:theta".into()));
+
+    assert_eq!(counted, None);
+    assert_eq!(mail_of(&jojobot).counts("person:lenny").new, 1);
+}

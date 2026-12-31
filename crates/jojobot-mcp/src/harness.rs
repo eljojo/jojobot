@@ -539,6 +539,33 @@ impl Served {
         })
     }
 
+    /// **This world with `ahead` done just before read number `nth` of the State**, counted from
+    /// none, by a verb that only looks.
+    pub(crate) fn racing_ahead_of_look(
+        &self,
+        nth: usize,
+        ahead: impl FnOnce(&Served) + Send + 'static,
+    ) -> Served {
+        let (world, looks) = (self.clone(), std::sync::Mutex::new((0, Some(ahead))));
+        let before = move || {
+            let mut held = looks.lock().expect("the looks");
+            held.0 += 1;
+            let ahead = (held.0 > nth).then(|| held.1.take()).flatten();
+            drop(held);
+            if let Some(ahead) = ahead {
+                ahead(&world);
+            }
+        };
+        let port = Arc::new(ActsBeforeEachLook {
+            inner: self.harness.port(),
+            before: Box::new(before),
+        });
+        Served {
+            reads: jojobot_domain::log::claims::Reads::new(port),
+            ..self.clone()
+        }
+    }
+
     /// **Keys on a thing that no verb would write**, staged as one claim of the thing with a
     /// write of each key, the way the fake store staged them. The
     /// claim is an inference, so a case about the keys is not also a case about who may edit
@@ -700,6 +727,35 @@ pub(crate) fn staged_fields_events(
         ));
     }
     events
+}
+
+/// **A port that is told of each read of the State through it.**
+struct ActsBeforeEachLook {
+    inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
+    before: Box<dyn Fn() + Send + Sync>,
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::projection::Keeper for ActsBeforeEachLook {
+    fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
+        (self.before)();
+        self.inner.now()
+    }
+
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
+    }
+
+    async fn submit(
+        &self,
+        members: Vec<jojobot_domain::log::projection::Member>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.submit(members, at).await
+    }
 }
 
 /// **A port that runs a piece of work before the first read of the State through it.**
