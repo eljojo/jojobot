@@ -95,18 +95,20 @@ impl<'a> Chart<'a> {
         })
     }
 
-    /// **The head of the instance**: the topmost bot on the assistant's own
-    /// `reports_to` chain that is not archived, and the assistant with no such
-    /// bot above it. No bot climbs above it by its own act (rule 535).
+    /// **The head of the instance**: the top of the assistant's own `reports_to` chain, archived or
+    /// not, and the assistant with nobody above it. No bot climbs above it by its own act (rule
+    /// 535), and archiving it makes no other bot the head.
     pub(in crate::log::claims) fn head(&self) -> EntityId {
         let assistant = self.canonical(&EntityId(memory::ASSISTANT.to_string()));
-        let stands = |bot: &EntityId| {
-            let object = self.state.resolve(bot.as_str());
-            let body = object.and_then(|object| self.state.object(object));
-            body.is_some_and(|body| !body.archived)
-        };
-        let above = self.chain_above(&assistant);
-        above.into_iter().filter(stands).last().unwrap_or(assistant)
+        self.chain_above(&assistant).pop().unwrap_or(assistant)
+    }
+
+    /// The head where it acts on a bot or a role of another bot, and nobody while it is archived.
+    pub(in crate::log::claims) fn acting_head(&self) -> Option<EntityId> {
+        let head = self.head();
+        let object = self.state.resolve(head.as_str());
+        let body = object.and_then(|object| self.state.object(object));
+        (!body.is_some_and(|body| body.archived)).then_some(head)
     }
 
     /// **Who archives or restores, and who merges a bot.** A bot: itself, a bot above it or the
@@ -128,7 +130,7 @@ impl<'a> Chart<'a> {
             allowed.push(EntityId(memory::ASSISTANT.to_string()));
         }
         allowed.extend(above);
-        allowed.push(self.head());
+        allowed.extend(self.acting_head());
         allowed.sort();
         allowed.dedup();
         (!allowed.contains(&self.canonical(caller))).then(|| {
@@ -149,16 +151,19 @@ impl<'a> Chart<'a> {
             return None;
         }
         let role = self.state.entity(handle)?;
-        let head = self.head();
-        if role.parent.as_ref() == Some(caller) || head == *caller {
+        let head = self.acting_head();
+        if [&role.parent, &head].contains(&&Some(caller.clone())) {
             return None;
         }
-        let mut allowed: Vec<_> = role.parent.into_iter().chain([head]).collect();
+        let mut allowed: Vec<_> = role.parent.into_iter().chain(head).collect();
         allowed.dedup();
         let names: Vec<_> = allowed.iter().map(EntityId::as_str).collect();
+        let names = match names.is_empty() {
+            true => "it belongs to no bot, and the bot heading the chart is archived".to_string(),
+            false => names.join(", "),
+        };
         let say = format!(
-            "only the bot this role object belongs to or the bot heading the chart may {act}: {}",
-            names.join(", ")
+            "only the bot this role object belongs to or the bot heading the chart may {act}: {names}"
         );
         Some(memory::decline("HandleDeclined", handle, say).into())
     }
@@ -236,6 +241,11 @@ impl<'a> Chart<'a> {
 }
 
 impl State {
+    /// The head where it acts on a role of another bot ([`Chart::acting_head`]).
+    pub fn acting_head(&self) -> Option<EntityId> {
+        Chart::new(self, &self.declared_types(), &Default::default()).acting_head()
+    }
+
     /// **The head of the instance**, for whoever asks outside a write ([`Chart::head`]).
     pub fn chart_head(&self) -> EntityId {
         Chart::new(self, &self.declared_types(), &Default::default()).head()

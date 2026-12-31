@@ -6,7 +6,9 @@ narrows: true
 
 ## What you can now do
 
-The instance has one head. It is the bot at the top of the assistant's `reports_to` chain, among the bots that are not archived. When the assistant reports to nobody, the assistant is the head. A bot that heads a chart apart from the assistant's chain has none of the permissions of the head.
+The instance has one head. It is the bot at the top of the assistant's `reports_to` chain. When the assistant reports to nobody, the assistant is the head. A bot that heads a chart apart from the assistant's chain has none of the permissions of the head.
+
+While the head is archived, no other bot is the head. Who the operator is, who writes to the operator, and each act that only the head may do wait for it. The assistant can restore it.
 
 ## Example
 

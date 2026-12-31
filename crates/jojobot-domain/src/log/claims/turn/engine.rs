@@ -225,7 +225,7 @@ impl Turn<'_> {
                 .parent
                 .clone()
                 .into_iter()
-                .chain([self.now.chart_head()]);
+                .chain(self.now.acting_head());
             return Ok(Claim::Archived(may.collect()));
         }
         let fields = held.map(|_| self.now.fields_of(&object)).transpose()?;

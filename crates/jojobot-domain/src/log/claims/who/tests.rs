@@ -242,7 +242,7 @@ fn an_own_key_of_a_kind_is_no_strangers() {
     }
 }
 
-/// **The head is the top of the assistant's own chain**, and an archived bot there is not it.
+/// **The top of the assistant's own chain writes the operator's settings**, archived or not.
 #[test]
 fn the_head_is_the_top_of_the_assistants_chain() {
     let mut state = world();
@@ -264,7 +264,7 @@ fn the_head_is_the_top_of_the_assistants_chain() {
             },
         },
     );
-    assert_eq!(posters(&state), [ASSISTANT]);
+    assert_eq!(posters(&state), [OMEGA]);
 }
 
 /// **Every key of the table, and what everybody hears who writes it.** The words are the stored ones

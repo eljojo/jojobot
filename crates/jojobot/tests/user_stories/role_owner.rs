@@ -378,3 +378,60 @@ async fn only_the_owner_or_the_chart_head_may_move_or_merge_a_role_object() {
         .says("merged_into");
     s.wrap("kept the role objects with their owner").await;
 }
+
+/// **Archiving the head gives no bot below it the roles of other bots.** The head archives a role
+/// of another bot, and moves and merges one. While it is archived, the next bot of the chain is
+/// refused each of these, and the bot that owns the role still acts.
+#[tokio::test]
+async fn an_archived_head_leaves_nobody_the_roles_of_other_bots() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    for bot in ["ralph", "marge", "patty", "gamma"] {
+        s.add(&format!("bot:{bot}"), bot).await;
+    }
+    let ralph = story.as_bot("bot:ralph").await;
+    let marge = story.as_bot("bot:marge").await;
+    let patty = story.as_bot("bot:patty").await;
+    let assistant = story.as_bot("bot:assistant").await;
+    for role in ["dinners", "carpool"] {
+        let made = json!({
+            "kind": "role", "handle": role, "name": format!("The {role} role"),
+            "parent": "bot:ralph", "source": "the operator",
+        });
+        ralph.call("add_entity", made).await;
+    }
+    for (bot, to) in [("bot:marge", "bot:patty"), ("bot:assistant", "bot:marge")] {
+        let placed = json!({
+            "subject": bot, "content": "who it reports to",
+            "provenance": "testimony", "sets": {"reports_to": to},
+        });
+        assistant.call("capture", placed).await;
+    }
+    let archive = json!({"handle": "role:dinners", "reason": "over"});
+    let restore = json!({"handle": "role:dinners", "restore": true, "reason": "back"});
+    let acts = [
+        ("archive_entity", archive.clone()),
+        (
+            "rename_entity",
+            json!({"handle": "role:dinners", "to": "role:dinners", "parent": "bot:gamma"}),
+        ),
+        (
+            "merge_entities",
+            json!({"duplicate": "role:dinners", "survivor": "role:carpool"}),
+        ),
+    ];
+    patty.call("archive_entity", archive.clone()).await;
+    patty.call("archive_entity", restore).await;
+    for archived in [false, true] {
+        if archived {
+            let gone = json!({"handle": "bot:patty", "reason": "retired"});
+            assistant.call("archive_entity", gone).await;
+        }
+        for (verb, act) in &acts {
+            let said = marge.refused(verb, act.clone()).await;
+            assert_eq!(said.json()["refusal_code"], "HandleDeclined", "{verb}");
+            said.says("bot:ralph");
+        }
+    }
+    ralph.call("archive_entity", archive).await;
+}

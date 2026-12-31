@@ -167,6 +167,7 @@ fn a_bot_in_a_loop_of_merges_does_not_head_the_chart() {
     }
     let head = EntityId(alpha.into());
     assert_eq!(state.chart_head(), head);
+    assert_eq!(state.acting_head().as_ref(), Some(&head));
     for (folded, survivor) in [(beta, gamma), (gamma, beta)] {
         let merge = ClaimEvent::ObjectsMerged {
             folded: object(folded),
@@ -178,6 +179,7 @@ fn a_bot_in_a_loop_of_merges_does_not_head_the_chart() {
     }
     assert_eq!(state.merge_loops().len(), 2);
     assert_eq!(state.chart_head(), head);
+    assert_eq!(state.acting_head().as_ref(), Some(&head));
 }
 
 /// **A role merged twice into one thing is no loop.**

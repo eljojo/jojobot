@@ -85,7 +85,7 @@ Bots and roles:
 - The settings record cannot be renamed, moved, merged or archived.
 - The person who is the operator cannot be archived, or merged into another person. To put that person away, the head of the instance first names another person as `operator` on `topic:instance`.
 - The chart decides which bot may archive or restore a bot.
-- Only the head of the instance changes who the operator is. Another bot with reports and nobody above it is now refused. An assistant that no bot reports to, not even an archived one, may now change or clear `operator`. It was refused.
+- Only the head of the instance changes who the operator is. Another bot with reports and nobody above it is now refused. An assistant that reports to nobody, and that no bot reports to, not even an archived one, may now change or clear `operator`. It was refused.
 - A handle that a bot has had is not given to anything else. The bot itself may take it back.
 - `bot:assistant` and `bot:defrag` keep their handles. Their display names stay free.
 - A thing keeps its protection when it gets another kind, is moved or is merged. The refusal names who may do it.

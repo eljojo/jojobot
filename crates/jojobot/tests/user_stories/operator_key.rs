@@ -290,3 +290,94 @@ async fn an_assistant_with_no_reports_changes_the_operator_and_no_other_bot_does
         assert_eq!(read.json()["objects"][0]["fields"]["operator"], held);
     }
 }
+
+/// **An archived bot at the top still heads the chart for the operator**: the live bots under it
+/// neither change who the operator is nor write to the operator, and each refusal names the head.
+/// Once it is restored it does both. With a live bot above it the assistant is not the head,
+/// whether a bot reports to it or not.
+#[tokio::test]
+async fn an_archived_head_still_holds_who_the_operator_is() {
+    let (story, s) = Story::begin_without_posting_permission("bot:otto").await;
+    let s = s.asking_whole();
+    s.add("person:lisa", "Lisa").await;
+    s.add("person:milhouse", "Milhouse").await;
+    for bot in ["marge", "patty"] {
+        s.add(&format!("bot:{bot}"), bot).await;
+    }
+    s.call("capture", naming("person:lisa")).await;
+    let assistant = story.as_bot("bot:assistant").await;
+    let marge = story.as_bot("bot:marge").await;
+    let patty = story.as_bot("bot:patty").await;
+    let places = |bot: &str, to: &str| {
+        json!({
+            "subject": bot, "content": "who it reports to",
+            "provenance": "testimony", "sets": {"reports_to": to},
+        })
+    };
+    for (bot, to) in [
+        ("bot:marge", "bot:patty"),
+        ("bot:assistant", "bot:marge"),
+        ("bot:defrag", "bot:marge"),
+    ] {
+        assistant.call("capture", places(bot, to)).await;
+    }
+
+    let post = json!({"to": "person:lisa", "body": "The dinners are planned."});
+    for archived in [false, true] {
+        if archived {
+            let gone = json!({"handle": "bot:patty", "reason": "retired"});
+            assistant.call("archive_entity", gone).await;
+        }
+        for bot in [&assistant, &marge] {
+            for to in ["person:milhouse", ""] {
+                let said = bot.refused("capture", naming(to)).await;
+                assert_eq!(said.json()["refusal_code"], "KeyNotYours");
+                said.says("bot:patty");
+            }
+            let mut posters = naming("person:lisa");
+            posters["sets"] = json!({"operator_posters": "bot:marge"});
+            let said = bot.refused("capture", posters).await;
+            assert_eq!(said.json()["refusal_code"], "KeyNotYours");
+            let said = bot.refused("post_message", post.clone()).await;
+            assert_eq!(said.json()["refusal_code"], "OperatorPostNotAllowed");
+        }
+        s.call("recall", json!({"subject": "topic:instance"}))
+            .await
+            .says("\"operator\":\"person:lisa\"");
+    }
+
+    let back = json!({"handle": "bot:patty", "restore": true, "reason": "back at work"});
+    assistant.call("archive_entity", back).await;
+    patty.call("post_message", post).await;
+    patty.call("capture", naming("person:milhouse")).await;
+    s.call("recall", json!({"subject": "topic:instance"}))
+        .await
+        .says("\"operator\":\"person:milhouse\"");
+}
+
+/// **An assistant whose only report is archived still changes the operator**, and a bot with no
+/// report does not.
+#[tokio::test]
+async fn an_assistant_whose_only_report_is_archived_changes_the_operator() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    s.add("person:lisa", "Lisa").await;
+    s.add("person:milhouse", "Milhouse").await;
+    s.add("bot:ralph", "Ralph").await;
+    s.call("capture", naming("person:lisa")).await;
+    let ralph = story.as_bot("bot:ralph").await;
+    let assistant = story.as_bot("bot:assistant").await;
+    let gone = json!({"handle": "bot:defrag", "reason": "retired"});
+    assistant.call("archive_entity", gone).await;
+
+    for (to, held) in [
+        ("person:milhouse", json!("person:milhouse")),
+        ("", json!(null)),
+    ] {
+        let said = ralph.refused("capture", naming(to)).await;
+        assert_eq!(said.json()["refusal_code"], "KeyNotYours");
+        assistant.call("capture", naming(to)).await;
+        let read = s.call("recall", json!({"subject": "topic:instance"})).await;
+        assert_eq!(read.json()["objects"][0]["fields"]["operator"], held);
+    }
+}

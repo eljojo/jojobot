@@ -52,11 +52,14 @@ pub(crate) fn role_archived_way_forward(
     object: &str,
     may_restore: &[String],
 ) -> String {
+    let may = match may_restore {
+        [] => "the bot at the top of the chart, once it is restored,".to_string(),
+        may => may.join(" or "),
+    };
     format!(
         "'{role}' was not claimed: its role object {object} is archived. Restore it with \
-         archive_entity, handle '{object}' and restore true; only {} may. Then claim '{role}' \
+         archive_entity, handle '{object}' and restore true; only {may} may. Then claim '{role}' \
          again. Nothing was written.",
-        may_restore.join(" or "),
     )
 }
 
