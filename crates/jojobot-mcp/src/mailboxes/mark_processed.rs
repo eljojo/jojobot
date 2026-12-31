@@ -5,7 +5,7 @@
 
 mod descriptions;
 
-use super::read_mailbox::{nobody_asks, not_a_bot};
+use super::read_mailbox::nobody_asks;
 use super::*;
 use crate::answer::compose::Answer;
 use jojobot_domain::log::mail::Transition;
@@ -153,9 +153,6 @@ impl Jojobot {
         let Some(caller) = caller else {
             return Ok(nobody_asks());
         };
-        if let Some(refused) = not_a_bot(&caller) {
-            return Ok(refused);
-        }
         let bot = caller.bot.clone();
         if let Some(reason) = reason {
             let (id, reason) = (ids[0].clone(), reason.to_string());

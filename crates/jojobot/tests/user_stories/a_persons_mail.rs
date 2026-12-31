@@ -31,67 +31,76 @@ async fn told(session: &Session, tool: &str, args: Value) -> Value {
     answer
 }
 
-/// A bot nobody ever wrote to becomes a thing, and the thing is merged into the operator. The key
-/// its run holds then names the operator, whose new mail is still nobody's to take through a key.
+/// Arguments that a verb takes, so that what it refuses is the key. `letter` is the id of the
+/// operator's message. A verb that needs some and is not named here is refused for that instead.
+fn enough_for(verb: &str, letter: &str) -> Value {
+    let otto = "bot:otto";
+    match verb {
+        "add_entity" => {
+            json!({"kind": "thing", "handle": "zeta", "name": "Zeta", "source": "user-named"})
+        }
+        "archive_entity" => json!({"handle": otto, "reason": "gone"}),
+        "capture" => json!({"subject": otto, "content": "sits in"}),
+        "declare_type" => json!({"name": "kiln", "fields": []}),
+        "journal" | "amend_journal" => json!({"entry": "from the old key"}),
+        "merge_entities" => json!({"duplicate": "thing:zeta", "survivor": "thing:gamma"}),
+        "post_message" => json!({"to": otto, "body": "from the old key"}),
+        "put_document" | "read_document" => json!({"document": "document:zeta"}),
+        "read_message" | "mark_processed" => json!({"message_id": letter}),
+        "rename_entity" => json!({"handle": "thing:zeta", "to": "thing:gamma"}),
+        "retract" => json!({"address": "bot:otto#f1"}),
+        "set_charter" => json!({"bot": "otto", "prose": "from the old key"}),
+        "update_entity" => json!({"handle": otto, "name": "Otto"}),
+        "update_fact" => json!({"address": "bot:otto#f1", "content": "sits in"}),
+        "wrap_session" => json!({"story": "from the old key"}),
+        _ => json!({}),
+    }
+}
+
+/// The key of a run whose bot is no bot now, as an older build could leave it, opens nothing. It
+/// is tried on **every verb that the server lists with a `sid`**, so a verb that is new is tried
+/// too. The bot became a thing, and the thing was merged into the operator, who has new mail.
 #[tokio::test]
-async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
+async fn a_key_whose_bot_is_no_bot_now_is_refused_by_every_verb() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:kappa", "Kappa").await;
-    s.add("bot:sigma", "Sigma").await;
     s.add("person:marge", "Marge").await;
     the_operator_is(&s, "person:marge").await;
-    let id = s.post("person:marge", "the figure", FIGURE).await;
+    let letter = s.post("person:marge", "the figure", FIGURE).await;
     let kappa = story.as_bot("bot:kappa").await;
-    let head = story.as_bot("bot:assistant").await;
-    head.call(
-        "rename_entity",
-        json!({"handle": "bot:kappa", "to": "thing:lambda"}),
-    )
-    .await;
-    head.merge_entities("thing:lambda", "person:marge", "one, twice", None)
+    kappa.journal("tends the kiln").await;
+    story
+        .rename_past_the_guard("bot:kappa", "thing:lambda")
         .await;
-    let untouched = async |tried: &str| {
-        let held = story.mail_held_by("person:marge").await;
-        assert_eq!(held, (1, 0, 0), "after {tried}");
-    };
 
-    // ── the count in the status bar, on a call that is about something else ──
-    let pinged = told(&kappa, "ping", json!({})).await;
-    assert!(pinged["status_bar"]["mail_waiting"].is_null(), "{pinged}");
-    untouched("ping").await;
-
-    // ── the poll, by count and by delivery ──────────────────────────────────
-    for args in [json!({"counts_only": true}), json!({})] {
-        let refused = told(&kappa, "read_mailbox", args).await;
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        untouched("read_mailbox").await;
+    let head = story.as_bot("bot:assistant").await;
+    let verbs = kappa.verbs_publishing("sid").await;
+    assert!(verbs.len() > 20, "{verbs:?}");
+    for became in ["thing:lambda", "person:marge"] {
+        if became == "person:marge" {
+            head.merge_entities("thing:lambda", became, "one, twice", None)
+                .await;
+        }
+        let calls = verbs.iter().map(|verb| (verb.as_str(), enough_for(verb, &letter)));
+        for (verb, args) in calls.chain([("start_here", json!({"compacted": true}))]) {
+            let answer = told(&kappa, verb, args.clone()).await;
+            // These two are the way back to a key, so they answer whoever asks, as nobody.
+            if ["ping", "start_here"].contains(&verb) && args == json!({}) {
+                assert_eq!(answer["carried_session"], "gone", "{verb}: {answer}");
+                assert!(answer.get("status_bar").is_none(), "{verb}: {answer}");
+                assert!(answer.get("identity").is_none(), "{verb}: {answer}");
+            } else {
+                let said = format!("its bot is now '{became}'");
+                assert_eq!(answer["status"], "blocked", "{verb}: {answer}");
+                // The id of a person's message is refused before the key is asked about.
+                let private = verb == "read_message" && answer["refusal_code"] == "PrivateBox";
+                let of_the_key = answer.to_string().contains(&said);
+                assert!(of_the_key || private, "{verb}: {answer}");
+            }
+            let held = story.mail_held_by("person:marge").await;
+            assert_eq!(held, (1, 0, 0), "after {verb}");
+        }
     }
-    for (tool, args) in [
-        ("read_message", json!({"message_id": id})),
-        ("mark_processed", json!({"message_id": id})),
-        (
-            "mark_processed",
-            json!({"message_id": id, "quarantine": "not for me"}),
-        ),
-    ] {
-        let refused = told(&kappa, tool, args).await;
-        assert_eq!(refused["status"], "blocked", "{tool}: {refused}");
-        untouched(tool).await;
-    }
-    let asked = json!({"query": "secret figure", "include_mail": true});
-    told(&kappa, "search", asked).await;
-    untouched("search").await;
-
-    // ── a post hands the sender its waiting mail, and this sender has none to hand
-    let posted = told(
-        &kappa,
-        "post_message",
-        json!({"to": "bot:sigma", "body": "from the old key"}),
-    )
-    .await;
-    assert!(posted.get("your_mail").is_none(), "{posted}");
-    assert!(posted["sender_mail_waiting_at_send"].is_null(), "{posted}");
-    untouched("post_message").await;
 }
 
 #[tokio::test]

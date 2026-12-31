@@ -345,7 +345,16 @@ impl Jojobot {
         });
         // **Nothing the caller sent is repeated in any refusal here**: a refusal names no session.
         let never_wrote = match found {
-            KeyOpens::Run(run) => return Ok(Some(run)),
+            KeyOpens::Run(run) if run.bot.kind() == Some(EntityKind::BOT) => return Ok(Some(run)),
+            // **The one place where a key becomes its bot.** What the bot has become is nobody's
+            // to act as: a person's mail, above all, is not told to a key.
+            KeyOpens::Run(run) => {
+                let now = format!("That key was a bot's, and its bot is now '{}'.", run.bot);
+                return Err(handle_declined(
+                    "",
+                    format!("{NOTHING_RAN}. {now} {ROUTE_TO_A_SID}"),
+                ));
+            }
             KeyOpens::Closed(run, by, at) => return Err(retired_key_declined(&run, by, at)),
             KeyOpens::Nothing(never_wrote) => never_wrote,
         };
@@ -509,7 +518,10 @@ impl Jojobot {
             }
             let now = self.clock().now();
             self.seen(|view| {
-                let Some(run) = view.sessions.opened_by(raw, now) else {
+                let run = view.sessions.opened_by(raw, now);
+                let of_a_bot =
+                    |run: &&Run| caller_of(view, run).bot.kind() == Some(EntityKind::BOT);
+                let Some(run) = run.filter(of_a_bot) else {
                     return match view.sessions.closed_to(raw, now) {
                         Some((_, RetiredBy::Wrapped, _)) => "wrapped",
                         _ => "gone",

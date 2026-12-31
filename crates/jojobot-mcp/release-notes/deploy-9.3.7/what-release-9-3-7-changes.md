@@ -90,7 +90,7 @@ Bots and roles:
 - A session key that no longer opens its run gets the reason, also when more than 1,024 keys ended after it.
 
 Mail:
-- A bot that never had mail can still become a person in two steps, renamed to a thing first. The session key of that bot then reads none of the mail of the person.
+- A bot that never had mail can still become a person in two steps, renamed to a thing first. Its session key is then refused by every call that needs one.
 - A post to a bot that has no mailbox yet is accepted and waits for that bot. It was refused.
 - The bot that stays after a merge lists the mail that the merged bot sent, when `list_sent` names the merged bot as `sender`. The list without `sender` does not show that mail while the merged bot keeps its handle.
 - After the upgrade, the bot that stays also reads the old mail of a bot that merged into it earlier.

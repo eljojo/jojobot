@@ -140,7 +140,7 @@ impl BootView<'_> {
         let seated = seated.filter_map(|rule| Some(state.fact(rule)?.address()));
         let post = Post::from(self.view);
         let owned_mailbox =
-            Jojobot::owned_mailbox(entity, post.owner(bot).map(|owner| post.count(owner)));
+            Jojobot::owned_mailbox(entity, post.bot(bot).ok().map(|owner| post.count(owner)));
         let review_queue = jojobot_domain::memory::review::is_defrag(bot).then(|| {
             let declared = state.declared_types();
             let things = self.index().into_iter().filter(Entity::browsable);

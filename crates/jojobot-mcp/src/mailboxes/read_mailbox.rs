@@ -61,27 +61,6 @@ pub(super) fn nobody_asks() -> Answer {
     crate::answer::refuse("NoBoxFor", told, Some("".into()), serde_json::json!({}))
 }
 
-/// **Why a caller that is not a bot has no box here**, or nothing for a bot. A run's key can come
-/// to name a person, when the bot it booted as is renamed to one, and a person's mail is read on
-/// their own page and nowhere else.
-pub(super) fn not_a_bot(caller: &Caller) -> Option<Answer> {
-    if caller.bot.kind() == Some(EntityKind::BOT) {
-        return None;
-    }
-    let told = format!(
-        "Nothing was done, and nothing moved. '{}' is not a bot, and no bot reads a person's \
-         mail: a bot reads the box it owns. Mail written to a person is read by that person alone, \
-         on a surface that is not this one.",
-        caller.bot
-    );
-    Some(crate::answer::refuse(
-        "NoBoxFor",
-        told,
-        Some("".into()),
-        serde_json::json!({}),
-    ))
-}
-
 /// Take delivery of everything unprocessed in the caller's own box.
 /// Take delivery of everything unprocessed in a box.
 impl Jojobot {
@@ -101,9 +80,6 @@ impl Jojobot {
             Ok(None) => return Ok(nobody_asks()),
             Err(refused) => return Ok(refused),
         };
-        if let Some(refused) = not_a_bot(&caller) {
-            return Ok(refused);
-        }
         self.renew_role_claims_after_answer(Some(&caller));
         let own = self
             .reads
