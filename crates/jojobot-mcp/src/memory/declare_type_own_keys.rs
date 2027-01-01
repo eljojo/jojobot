@@ -217,6 +217,7 @@ async fn a_counter_on_a_callers_own_key_still_asks_first_and_then_sums() {
         .nth(1)
         .unwrap_or_else(|| panic!("a held key is refused with a token first: {refused}"))
         .chars()
+        .skip_while(|c| !c.is_ascii_alphanumeric())
         .take_while(char::is_ascii_alphanumeric)
         .collect::<String>();
     let sid = writing_as_bot(&jojobot, "bot:milhouse");
