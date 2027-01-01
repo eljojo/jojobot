@@ -225,26 +225,24 @@ pub(super) fn held_value(key: &str, value: &str, declared: &[DeclaredType]) -> b
 /// asked, rather than the first one owning the name, because which of them a
 /// store hands over first is its own ordering rather than anything a caller said
 /// ([`super::graph`] asks them all about a relation for the same reason). A key
-/// any type declares a counter sums, for every thing that holds it.
+/// of a caller's own that any type declares a counter sums, for every thing that
+/// holds it.
 pub fn fold_of(key: &str, declared: &[DeclaredType]) -> Fold {
     let key = key.trim();
+    // **A key the build names folds as the build says** (rule 360): only the
+    // build's own declarations are asked, so a caller's type that is already
+    // stored moves no right, no ceiling and no date.
+    let ours = super::kinds::every_row().any(|row| row.key == key)
+        || declared
+            .iter()
+            .any(|d| d.origin == Origin::Shipped && d.field(key).is_some());
     let declares = |fold: Fold| {
         declared
             .iter()
+            .filter(|d| !ours || d.origin == Origin::Shipped)
             .any(|d| d.field(key).is_some_and(|f| f.folds == fold))
     };
-    // **The keys that describe a record keep describing them**, whatever a type
-    // stored before they were fixed says (rule 342): the build's own
-    // declaration of one wins over a counter a caller's type put on it, so a
-    // rule's star stays on the rule. On any other key a counter wins over a
-    // description, since a key somebody counts is not only a label.
-    let build_describes = keys::writer_of(key) == Some(Writer::Label)
-        && declared.iter().any(|d| {
-            d.origin == Origin::Shipped && d.field(key).is_some_and(|f| f.folds == Fold::Describes)
-        });
-    if build_describes {
-        Fold::Describes
-    } else if declares(Fold::Sum) {
+    if declares(Fold::Sum) {
         Fold::Sum
     } else if declares(Fold::Describes) {
         Fold::Describes

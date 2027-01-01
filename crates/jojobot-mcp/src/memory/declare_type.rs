@@ -80,6 +80,8 @@ pub struct FieldArgs {
     /// type declares a counter adds up on every thing that holds it. A declaration
     /// that would change how a key already held reads back is refused first, with
     /// the count of things it would change.
+    /// A key of jojobot, such as a right, a ceiling or a date it acts on, is
+    /// never a counter of yours: the declaration is refused.
     #[serde(default)]
     pub(crate) folds: Option<String>,
     /// **Whether a thing has to hold this key to be one of these at all.**

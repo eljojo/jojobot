@@ -48,6 +48,7 @@ Writing:
 - A thing is not moved under a thing that sits under it.
 - An `update_fact` that adds a need to `depends_on` and would close a loop is refused, as a `capture` always was. The refusal shows the loop. Take one of its needs off with `sets_remove`, then send the edit again. A loop that stands already can be taken apart one need at a time.
 - One write refuses two spellings of one key that differ only in space.
+- `declare_type` refuses a counter on a key of jojobot, such as `reports_to` or `record_capacity`, and no token lifts it. A counter that such a type already declares no longer counts: the key takes its newest write.
 - A bot that made a thread cannot set its ceilings, also when the thread has no claim of that bot.
 - In `update_fact` with two bad arguments, a bad `stale_after` is named first.
 - A refusal of a name that another kind holds names the token and the reason in its first answer.

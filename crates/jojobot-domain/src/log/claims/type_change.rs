@@ -150,6 +150,20 @@ pub fn prepare_declare_type(
     let held = state.declared(&kind).cloned();
     let origin = held.as_ref().map(|held| held.origin);
     types::guard_replacement(&declared, origin, |name| state.displaced_type(name))?;
+    // **A counter that would not count is refused**: the build names the key, so
+    // [`types::fold_of`] gives a caller's type no say, and no token lifts this.
+    let mut standing = state.declared_types();
+    standing.retain(|held| held.name != declared.name);
+    standing.push(declared.clone());
+    if let Some(field) = declared.fields.iter().find(|field| {
+        field.folds == types::Fold::Sum && types::fold_of(&field.key, &standing) != types::Fold::Sum
+    }) {
+        return Err(MemoryError::InvalidType(format!(
+            "type '{}' declares '{}' as a counter, and '{}' is a key of jojobot, which jojobot \
+             alone adds up or does not. Name a key of your own for a counter",
+            declared.name, field.key, field.key
+        )));
+    }
     // **A declaration over a name a kind holds keys under may not drop them.** The State keeps
     // one declaration for a name and a declaration replaces it whole, so one that leaves out a
     // key the name holds would take the kind's key away without a word. The State cannot say
