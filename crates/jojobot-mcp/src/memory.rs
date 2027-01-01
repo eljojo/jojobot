@@ -30,6 +30,8 @@ mod current_handle_tests;
 pub mod declare_type;
 #[cfg(test)]
 mod declare_type_describing_keys;
+#[cfg(test)]
+mod declare_type_own_keys;
 pub mod declined;
 pub mod documents;
 pub mod due;
