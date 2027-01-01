@@ -429,14 +429,14 @@ fn a_fold_that_describes_reads_back_from_its_token() {
         types::Fold::of_token(types::Fold::Describes.as_token()),
         Some(types::Fold::Describes)
     );
-    // A counter declared beside it keeps its behaviour: the more specific one
-    // wins when two types name one key.
+    // A key a shipped type names folds as the build says, so a counter a
+    // caller declares beside it has no say. The counter alone still sums.
     let both = [
         types::DeclaredType::shipped("a", vec![types::Field::describing("k")]),
         types::DeclaredType::new("b", vec![types::Field::summing("k")]),
     ];
-    assert_eq!(types::fold_of("k", &both), types::Fold::Sum);
-    assert_eq!(types::fold_of("k", &both[..1]), types::Fold::Describes);
+    assert_eq!(types::fold_of("k", &both), types::Fold::Describes);
+    assert_eq!(types::fold_of("k", &both[1..]), types::Fold::Sum);
 }
 
 /// **A clear ends a total, and the writes after it start a new one.**
